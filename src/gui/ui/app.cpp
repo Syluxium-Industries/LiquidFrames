@@ -274,9 +274,24 @@ void App::finishHook(const WindowInfo& w) {
     }
     auto target = ipc::findHookable(w.pid);
     if (!target) {
-        setStatus(fmt("\"%s\" (PID %d) can't be hooked: LiquidFrames hasn't loaded into it. Start the game after "
-                      "setting up click to hook (games already running then need a restart). Only Vulkan games "
-                      "(including DXVK and VKD3D-Proton) work.", title.c_str(), w.pid), true);
+        std::string proc;
+        if (std::ifstream f("/proc/" + std::to_string(w.pid) + "/comm"); f) std::getline(f, proc);
+        static const char* desktop[] = {"plasmashell", "kwin_wayland", "kwin_x11", "gnome-shell", "xfce4-panel",
+                                        "xfdesktop", "Xwayland", "cinnamon", "mutter", "budgie-panel", "lxqt-panel",
+                                        "waybar", "nautilus", "dolphin", "nemo", "thunar"};
+        bool isDesktop = title.empty() && proc.empty();
+        for (const char* d : desktop) isDesktop = isDesktop || proc == d;
+        if (isDesktop) {
+            setStatus("The desktop or a panel had focus when the countdown ended, not a game. Press Start again and "
+                      "click inside the game's window until the countdown ends. Already hooked games stay hooked.",
+                      true);
+            return;
+        }
+        const std::string name = !title.empty() ? title : proc;
+        setStatus(fmt("\"%s\" (%s, PID %d) can't be hooked: LiquidFrames hasn't loaded into it. Start the game "
+                      "after setting up click to hook (games already running then need a restart). Only Vulkan games "
+                      "(including DXVK and VKD3D-Proton) work. Already hooked games stay hooked.",
+                      name.c_str(), proc.empty() ? "unknown program" : proc.c_str(), w.pid), true);
         return;
     }
     ipc::Command c;

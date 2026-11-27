@@ -109,7 +109,7 @@ std::vector<GpuInfo> enumerateGpus(std::string* error) {
     std::vector<VkPhysicalDevice> devices(count);
     vkEnumeratePhysicalDevices(instance, &count, devices.data());
 
-    std::vector<GpuInfo> out;
+    std::vector<GpuInfo> out, software;
     std::set<std::string> seenUuids;
     for (VkPhysicalDevice pd : devices) {
         uint32_t extCount = 0;
@@ -179,10 +179,11 @@ std::vector<GpuInfo> enumerateGpus(std::string* error) {
         g.hostPointerAlignment = hasHost ? hostProps.minImportedHostPointerAlignment : 0;
 
         if (seenUuids.insert(g.uuidString() + g.driverName).second)
-            out.push_back(std::move(g));
+            (g.type == GpuType::Cpu ? software : out).push_back(std::move(g));
     }
 
     vkDestroyInstance(instance, nullptr);
+    if (out.empty()) out = std::move(software);
     return out;
 }
 

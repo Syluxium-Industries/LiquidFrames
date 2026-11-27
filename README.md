@@ -37,7 +37,7 @@ is its own: nothing else to buy or install.
 ## Requirements
 
 - 64-bit Linux, glibc 2.36 or newer for the release build.
-- A Vulkan 1.2 driver or newer: Mesa RADV/ANV or NVIDIA. Officially AMD Vega and NVIDIA GTX 600 (Kepler) and newer; older cards may work.
+- A Vulkan 1.2 driver or newer: Mesa RADV/ANV or NVIDIA. Aimed at AMD Vega and NVIDIA GTX 600 (Kepler) and newer, testers wanted; older cards may work.
 - Dual-GPU: `VK_EXT_external_memory_host` on both GPUs (RADV, ANV and NVIDIA have it).
 
 ## Building

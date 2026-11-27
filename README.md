@@ -1,0 +1,90 @@
+# LiquidFrames
+
+**Smoother Linux games: frame generation, adaptive pacing and upscaling, on one GPU or two.**
+
+LiquidFrames creates extra frames between a game's real ones, so a game running at 40 fps can fill a
+100 Hz display. Its frame generation engine, [**Syluxium Motion**](https://github.com/Syluxium-Industries/Syluxium-motion),
+is its own: nothing else to buy or install.
+
+![Home](docs/screenshots/home.png)
+
+> Free software under the GNU AGPL-3.0. Early releases: testers welcome.
+
+## Features
+
+- **Click to hook.** Press Start, click the game window, and frame generation switches on: no restart,
+  no launch options. Steam launch options (`LIQUIDFRAMES=1 %command%`) work too.
+- **Syluxium Motion.** Coarse-to-fine motion estimation on the GPU (two-channel matching,
+  propagation, overlay detection) and motion-compensated interpolation at any point in time. About
+  1.1 ms per frame at 720p and 1.5 ms at 1080p on an RX 7700 XT; each extra frame costs under 0.1 ms.
+- **Adaptive mode.** Instead of a fixed 2×/3×, it fills the display's refresh rate at any fraction
+  (2.5×, 3.2×…) and times each frame to when it's shown, using the display's real timing
+  (`VK_EXT_present_timing`). A 40 fps game on a 100 Hz screen shows 100 fps with about 0.1 ms of
+  frame-time jitter (a fixed 2× gives 80 fps with 4.3 ms).
+- **Dual-GPU.** The game renders on one GPU while another generates the frames, in any mix of AMD,
+  NVIDIA and Intel.
+- **Upscaling.** AMD FSR 1 with sharpening, integer, nearest and bilinear; the window goes fullscreen
+  when hooked.
+- **Per-game profiles**, HDR and 10-bit output, Vulkan/DXVK/VKD3D-Proton games, Steam's container,
+  no root needed.
+
+## Screenshots
+
+| Games | GPUs | Settings |
+|---|---|---|
+| ![Games](docs/screenshots/games.png) | ![GPUs](docs/screenshots/gpus.png) | ![Settings](docs/screenshots/settings.png) |
+
+## Requirements
+
+- 64-bit Linux, glibc 2.36 or newer for the release build.
+- A Vulkan 1.3 driver: Mesa RADV/ANV or NVIDIA.
+- Dual-GPU: `VK_EXT_external_memory_host` on both GPUs (RADV, ANV and NVIDIA have it).
+
+## Building
+
+Needs a C++20 compiler, CMake ≥ 3.22, Ninja, libxcb (+ xcb-res, xcb-xkb), libxkbcommon (+ x11), `glslc`
+and the Vulkan loader. Vulkan headers, toml11 and the Syluxium Motion engine are downloaded if missing
+(or point `LIQUIDFRAMES_ENGINE_DIR` at a local engine checkout).
+
+```sh
+cmake -S . -B build -G Ninja
+cmake --build build
+build/bin/liquidframes
+```
+
+## Release downloads
+
+`packaging/package-release.sh <build-dir>` makes, in `build/release/`:
+
+- `LiquidFrames-<version>-x86_64.tar.gz`: unpack and run `./install.sh` (per user, no root) or
+  `sudo ./install.sh --system`; `uninstall.sh [--purge]` removes it.
+- `LiquidFrames-<version>-x86_64.run`: one file; run it and the app starts (it unpacks itself once into
+  `~/.cache/liquidframes`). `LiquidFrames.run --install` installs it permanently, `cli ...` runs the
+  command-line tool.
+- `LiquidFrames-<version>-x86_64.AppImage` (`packaging/package-appimage.sh <build-dir>`): the usual
+  single-file AppImage, mounted with FUSE (`APPIMAGE_EXTRACT_AND_RUN=1` without it); `cli ...` runs the
+  command-line tool. Needs the AppImage type 2 runtime in build/tools/runtime-x86_64.
+
+## Layout
+
+| Part | Path |
+|---|---|
+| App (Dear ImGui on Vulkan, own xcb window and D-Bus client) | `src/gui` |
+| Single-file launcher | `src/run` |
+| Command-line tool | `src/cli` |
+| Vulkan layer: hooking, swapchains, pacing, upscaling, dual-GPU | `src/layer` |
+| LiquidFrames' side of frame generation (presenter, dual-GPU bridge); the engine is the separate Syluxium Motion project | `src/framegen` |
+| Config, layer install, hook IPC | `src/common` |
+
+## Licence
+
+Copyright (c) 2026 Syluxium Industries. LiquidFrames is free software: you can redistribute it and/or
+modify it under the terms of the **GNU Affero General Public License v3.0 or later** (see
+[LICENSE](LICENSE)). It comes with no warranty. The Syluxium Motion engine is a separate project under
+the MIT License; the other third-party components are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Trademarks
+
+"LiquidFrames", "Syluxium" and their logos are trademarks of Syluxium Industries. The licence covers the
+code, not the names: modified versions you distribute must use a different name and logo.

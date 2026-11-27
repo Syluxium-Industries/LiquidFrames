@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LiquidFrames
+GenericName=Frame Generation and Scaling
+Comment=Frame generation, upscaling and dual-GPU setup for Linux games
+Exec=liquidframes
+Icon=liquidframes
+Terminal=false
+Categories=Game;Utility;Settings;
+Keywords=frame generation;frame interpolation;fps;smooth;upscaling;fsr;gpu;dual gpu;

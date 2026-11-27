@@ -1,0 +1,4 @@
+Dear ImGui (MIT, Copyright (c) 2014-2026 Omar Cornut)
+https://github.com/ocornut/imgui, commit 667c01946451f71f7852aeda8acbdf41d1b9f36a (2026-11-24, 1.93.1 WIP)
+Only the core and the Vulkan backend are included; files unmodified.
+The stb headers (imstb_*.h) are used under their MIT alternative. Embedded fonts: MIT.

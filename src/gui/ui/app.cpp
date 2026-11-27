@@ -1,0 +1,1031 @@
+// Copyright (c) 2026 Syluxium Industries
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+#include "ui/app.hpp"
+
+#include "common/paths.hpp"
+#include "common/processes.hpp"
+#include "common/reported_gpu.hpp"
+#include "platform/window.hpp"
+#include "ui/style.hpp"
+
+#include "imgui.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+namespace liquidframes::ui {
+
+namespace {
+void openExternal(const std::string& target) {
+    char* argv[] = {const_cast<char*>("xdg-open"), const_cast<char*>(target.c_str()), nullptr};
+    pid_t pid = 0;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    if (posix_spawnp(&pid, "xdg-open", &fa, nullptr, argv, environ) == 0) {
+        std::thread([pid] { int st; waitpid(pid, &st, 0); }).detach();
+    }
+    posix_spawn_file_actions_destroy(&fa);
+}
+}
+
+
+namespace {
+
+constexpr const char* kService = "io.github.liquidframes";
+constexpr const char* kProbePlugin = "liquidframes-probe";
+constexpr const char* kFullscreenPlugin = "liquidframes-fullscreen";
+
+std::string prettyPath(const std::string& p) {
+    const std::string home = homeDir().string();
+    if (!home.empty() && home != "/" && (p == home || p.rfind(home + "/", 0) == 0)) return "~" + p.substr(home.size());
+    return p;
+}
+
+std::string runtimeFile(const char* name) {
+    const char* rt = std::getenv("XDG_RUNTIME_DIR");
+    return std::string(rt && *rt ? rt : "/tmp") + "/" + name;
+}
+
+std::string fmt(const char* f, auto... a) {
+    char buf[512];
+    std::snprintf(buf, sizeof buf, f, a...);
+    return buf;
+}
+
+std::string shortGpuName(const std::string& n) {
+    const size_t p = n.rfind(" (");
+    return p != std::string::npos && n.back() == ')' ? n.substr(0, p) : n;
+}
+
+void tooltip(const char* text) {
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", text);
+}
+
+constexpr PresentMode kPresentModes[] = {PresentMode::Fifo, PresentMode::FifoRelaxed, PresentMode::Mailbox,
+                                         PresentMode::Immediate};
+constexpr ScalingMode kScalingModes[] = {ScalingMode::Off, ScalingMode::FSR1, ScalingMode::Integer,
+                                         ScalingMode::NearestNeighbor, ScalingMode::Bilinear};
+
+}
+
+WindowProbe::~WindowProbe() {
+    stopKWin();
+    if (!fullscreenPath_.empty()) {
+        if (bus_->isOpen()) bus_->call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript",
+                                       {dbus::Value::s(kFullscreenPlugin)});
+        unlink(fullscreenPath_.c_str());
+    }
+}
+
+bool WindowProbe::startKWin() {
+    if (!bus_->isOpen() || !bus_->nameHasOwner("org.kde.KWin")) return false;
+    scriptPath_ = runtimeFile("liquidframes-probe.js");
+    std::ofstream f(scriptPath_, std::ios::trunc);
+    if (!f) return false;
+    f << "const w = workspace.activeWindow;\n"
+         "callDBus(\"" << kService << "\", \"/Probe\", \"io.github.liquidframes.Probe\", \"report\",\n"
+         "         w ? w.pid : 0, w ? String(w.resourceClass) : \"\", w ? String(w.caption) : \"\");\n";
+    f.close();
+    bus_->call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", {dbus::Value::s(kProbePlugin)});
+    auto id = bus_->call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript",
+                         {dbus::Value::s(scriptPath_), dbus::Value::s(kProbePlugin)});
+    if (!id || id->body.empty() || id->body[0].num < 0) return false;
+    if (!bus_->call("org.kde.KWin", "/Scripting/Script" + std::to_string(id->body[0].num), "org.kde.kwin.Script", "run", {})) {
+        stopKWin();
+        return false;
+    }
+    return true;
+}
+
+void WindowProbe::stopKWin() {
+    if (scriptPath_.empty()) return;
+    if (bus_->isOpen()) bus_->call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript",
+                                   {dbus::Value::s(kProbePlugin)});
+    unlink(scriptPath_.c_str());
+    scriptPath_.clear();
+}
+
+void WindowProbe::start() {
+    if (busy_) return;
+    busy_ = true;
+    kwin_ = startKWin();
+    deadline_ = Clock::now() + std::chrono::milliseconds(1500);
+}
+
+bool WindowProbe::poll(std::optional<WindowInfo>& found, std::string& error) {
+    if (!busy_) return false;
+    auto fallback = [&](const std::string& why) {
+        stopKWin();
+        busy_ = false;
+        std::string err;
+        found = activeWindowX11(&err);
+        if (!found) error = why.empty() ? err : why + "; " + err;
+        return true;
+    };
+    if (!kwin_) return fallback({});
+    for (const auto& m : bus_->pending()) {
+        if (m.member != "report" || m.path != "/Probe") continue;
+        bus_->reply(m);
+        if (m.body.size() >= 3 && m.body[0].num > 0) {
+            stopKWin();
+            busy_ = false;
+            found = WindowInfo{int(m.body[0].num), m.body[2].str, m.body[1].str, "kwin"};
+            return true;
+        }
+        return fallback("KWin reported no active window");
+    }
+    if (Clock::now() > deadline_) return fallback("KWin did not answer");
+    return false;
+}
+
+void WindowProbe::setFullscreen(int pid, bool on) {
+    if (bus_->isOpen() && bus_->nameHasOwner("org.kde.KWin")) {
+        fullscreenPath_ = runtimeFile("liquidframes-fullscreen.js");
+        std::ofstream f(fullscreenPath_, std::ios::trunc);
+        f << "for (const w of workspace.windowList()) {\n"
+             "    if (w.pid === " << pid << " && w.normalWindow) w.fullScreen = " << (on ? "true" : "false") << ";\n}\n";
+        f.close();
+        bus_->call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", {dbus::Value::s(kFullscreenPlugin)});
+        auto id = bus_->call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript",
+                             {dbus::Value::s(fullscreenPath_), dbus::Value::s(kFullscreenPlugin)});
+        if (id && !id->body.empty() && id->body[0].num >= 0) {
+            bus_->call("org.kde.KWin", "/Scripting/Script" + std::to_string(id->body[0].num), "org.kde.kwin.Script", "run", {});
+            unloadFullscreenAt_ = Clock::now() + std::chrono::seconds(1);
+            return;
+        }
+    }
+    setFullscreenX11(pid, on);
+}
+
+void WindowProbe::tick() {
+    if (!fullscreenPath_.empty() && Clock::now() > unloadFullscreenAt_) {
+        bus_->call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", {dbus::Value::s(kFullscreenPlugin)});
+        unlink(fullscreenPath_.c_str());
+        fullscreenPath_.clear();
+    }
+}
+
+App::App(gui::Window* window) : window_(window) {
+    std::string err;
+    config_ = loadConfig(defaultConfigPath(), &err);
+    if (!err.empty()) saveError_ = "Could not read the config file, defaults are shown: " + err;
+    if (bus_.open()) bus_.requestName(kService);
+    probe_ = std::make_unique<WindowProbe>(&bus_);
+    refreshGpus();
+    refreshLayer();
+    refreshRunning();
+    loadEditor();
+}
+
+App::~App() { saveNow(); }
+
+void App::refreshGpus() {
+    gpuError_.clear();
+    gpus_ = enumerateGpus(&gpuError_);
+}
+
+void App::edited() {
+    savePending_ = true;
+    saveAt_ = Clock::now() + std::chrono::milliseconds(400);
+}
+
+void App::saveNow() {
+    if (!savePending_) return;
+    savePending_ = false;
+    std::string err;
+    saveError_ = saveConfig(config_, defaultConfigPath(), &err) ? std::string() : err;
+    savedOnce_ = saveError_.empty();
+}
+
+int App::idleRedrawMs() const {
+    if (countdown_ > 0 || probing_ || savePending_) return 100;
+    return page_ == 0 ? 1000 : 2000;
+}
+
+void App::refreshRunning() {
+    running_ = ipc::listLayers();
+    std::sort(running_.begin(), running_.end(), [](const auto& a, const auto& b) {
+        if (a.active != b.active) return a.active;
+        return a.process < b.process;
+    });
+    runningAt_ = Clock::now();
+}
+
+Profile* App::current() {
+    if (selected_ <= 0 || selected_ > int(config_.games.size())) return &config_.defaults;
+    return &config_.games[size_t(selected_ - 1)];
+}
+
+void App::loadEditor() {
+    const Profile* p = current();
+    std::snprintf(nameBuf_, sizeof nameBuf_, "%s", p->name.c_str());
+    std::string m;
+    for (const auto& e : p->match) m += (m.empty() ? "" : ", ") + e;
+    std::snprintf(matchBuf_, sizeof matchBuf_, "%s", m.c_str());
+}
+
+void App::storeIdentity() {
+    Profile* p = current();
+    if (p == &config_.defaults) return;
+    std::string name = nameBuf_;
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    if (!name.empty() && name != p->name && name != "Default" && !config_.findGame(name)) p->name = name;
+    p->match.clear();
+    std::string s = matchBuf_;
+    for (size_t start = 0; start <= s.size();) {
+        size_t end = s.find(',', start);
+        if (end == std::string::npos) end = s.size();
+        std::string part = s.substr(start, end - start);
+        part.erase(0, part.find_first_not_of(' '));
+        while (!part.empty() && part.back() == ' ') part.pop_back();
+        if (!part.empty()) p->match.push_back(part);
+        start = end + 1;
+    }
+    edited();
+}
+
+void App::setStatus(std::string text, bool error) {
+    status_ = std::move(text);
+    statusError_ = error;
+}
+
+void App::startHook() {
+    countdown_ = std::max(1, config_.hookDelaySeconds);
+    nextTick_ = Clock::now() + std::chrono::seconds(1);
+    setStatus(fmt("Click your game window now. Hooking the focused window in %d s...", countdown_), false);
+}
+
+void App::finishHook(const WindowInfo& w) {
+    const std::string title = w.title.empty() ? w.windowClass : w.title;
+    if ((window_ && window_->focused()) || w.pid == int(getpid())) {
+        setStatus("LiquidFrames itself had focus: click the game window during the countdown.", true);
+        return;
+    }
+    auto target = ipc::findHookable(w.pid);
+    if (!target) {
+        setStatus(fmt("\"%s\" (PID %d) can't be hooked: LiquidFrames hasn't loaded into it. Start the game after "
+                      "setting up click to hook (games already running then need a restart). Only Vulkan games "
+                      "(including DXVK and VKD3D-Proton) work.", title.c_str(), w.pid), true);
+        return;
+    }
+    ipc::Command c;
+    c.active = true;
+    c.profile = hookProfile_;
+    if (!ipc::sendCommand(target->pid, c)) {
+        setStatus("Could not send the hook command.", true);
+        return;
+    }
+    applyFullscreen(w.pid, target->process, true);
+    setStatus(fmt("Hooked \"%s\" (%s, PID %d) with profile %s.", title.c_str(), target->process.c_str(), target->pid,
+                  hookProfile_ == "auto" ? "Auto" : hookProfile_.c_str()), false);
+    runningAt_ = Clock::now() - std::chrono::milliseconds(600);
+}
+
+void App::hook(int pid, bool on) {
+    ipc::Command c;
+    c.active = on;
+    c.profile = hookProfile_;
+    ipc::sendCommand(pid, c);
+    if (auto st = ipc::readStatus(pid)) applyFullscreen(pid, st->process, on);
+    runningAt_ = Clock::now() - std::chrono::milliseconds(600);
+}
+
+void App::applyFullscreen(int windowPid, const std::string& process, bool on) {
+    if (on) {
+        const auto& prof = config_.resolve(process, hookProfile_ == "auto" ? nullptr : hookProfile_.c_str());
+        if (prof.scaling == ScalingMode::Off || !prof.fullscreenOnHook) return;
+        probe_->setFullscreen(windowPid, true);
+        fullscreened_.insert(windowPid);
+    } else if (fullscreened_.erase(windowPid)) {
+        probe_->setFullscreen(windowPid, false);
+    }
+}
+
+void App::frame() {
+    const auto now = Clock::now();
+    if (savePending_ && now >= saveAt_) saveNow();
+    probe_->tick();
+    if (countdown_ > 0 && now >= nextTick_) {
+        if (--countdown_ > 0) {
+            nextTick_ = now + std::chrono::seconds(1);
+            setStatus(fmt("Click your game window now. Hooking the focused window in %d s...", countdown_), false);
+        } else {
+            probing_ = true;
+            probe_->start();
+        }
+    }
+    if (probing_) {
+        std::optional<WindowInfo> found;
+        std::string err;
+        if (probe_->poll(found, err)) {
+            probing_ = false;
+            if (found) finishHook(*found);
+            else setStatus("Couldn't find the focused window: " + err + ". Pick the game from the list below instead.", true);
+        }
+    }
+    if (now - runningAt_ > std::chrono::seconds(1)) refreshRunning();
+
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->Pos);
+    ImGui::SetNextWindowSize(vp->Size);
+    ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoSavedSettings |
+                                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    header();
+    const float s = scale();
+    const float statusH = ImGui::GetFrameHeight();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(32 * s, 26 * s));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, col::bg);
+    ImGui::BeginChild("##page", ImVec2(0, -statusH), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(14 * s, 16 * s));
+    switch (page_) {
+        case 0: homePage(); break;
+        case 1: gamesPage(); break;
+        case 2: gpusPage(); break;
+        default: settingsPage(); break;
+    }
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    statusBar();
+    ImGui::End();
+}
+
+void App::header() {
+    const float s = scale();
+    const float h = 62 * s;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 a = ImGui::GetWindowPos();
+    const ImVec2 b(a.x + ImGui::GetWindowWidth(), a.y + h);
+    dl->AddRectFilledMultiColor(a, b, col::rgb(0x0d1a33), col::rgb(0x0a1630), col::rgb(0x0a1630), col::rgb(0x0d1a33));
+    dl->AddLine(ImVec2(a.x, b.y - 1), ImVec2(b.x, b.y - 1), col::border);
+
+    ImGui::SetCursorScreenPos(ImVec2(a.x + 24 * s, a.y + 16 * s));
+    logo("LiquidFrames");
+    ImGui::SameLine(0, 34 * s);
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, a.y + 13 * s));
+    const char* tabs[] = {"Home", "Games", "GPUs", "Settings"};
+    float x = ImGui::GetCursorScreenPos().x;
+    for (int i = 0; i < 4; ++i) {
+        ImGui::SetCursorScreenPos(ImVec2(x, a.y + 13 * s));
+        if (pillTab(tabs[i], page_ == i)) page_ = i;
+        x = ImGui::GetItemRectMax().x + 6 * s;
+    }
+    const char* ver = "v" LIQUIDFRAMES_VERSION;
+    ImGui::PushFont(fonts().bold, std::round(12.5f * s));
+    const float tagW = ImGui::CalcTextSize("Syluxium Motion").x + 22 * s;
+    ImGui::PopFont();
+    const float verW = ImGui::CalcTextSize(ver).x;
+    ImGui::SetCursorScreenPos(ImVec2(b.x - 24 * s - verW - 12 * s - tagW, a.y + 17 * s));
+    engineTag("Syluxium Motion");
+    ImGui::SameLine(0, 12 * s);
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, a.y + 21 * s));
+    ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0x5f769e));
+    ImGui::TextUnformatted(ver);
+    ImGui::PopStyleColor();
+    ImGui::SetCursorScreenPos(ImVec2(a.x, b.y));
+}
+
+void App::statusBar() {
+    const float s = scale();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 b(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), ImGui::GetWindowPos().y + ImGui::GetWindowHeight());
+    const ImVec2 a(ImGui::GetWindowPos().x, b.y - ImGui::GetFrameHeight());
+    dl->AddRectFilled(a, b, col::rgb(0x08101f));
+    dl->AddLine(a, ImVec2(b.x, a.y), col::rgb(0x16243f));
+    const std::string left = "Config: " + prettyPath(defaultConfigPath().string());
+    const std::string right = !saveError_.empty() ? "Save failed: " + saveError_ : savedOnce_ ? "Saved" : "";
+    const float ty = a.y + (b.y - a.y - ImGui::GetTextLineHeight()) * 0.5f;
+    dl->AddText(ImVec2(a.x + 10 * s, ty), col::rgb(0x5f769e), left.c_str());
+    dl->AddText(ImVec2(b.x - 10 * s - ImGui::CalcTextSize(right.c_str()).x, ty),
+                saveError_.empty() ? col::rgb(0x5f769e) : col::rgb(0xfca5a5), right.c_str());
+}
+
+void App::homePage() {
+    const float s = scale();
+    beginHero("##hero");
+    const float orb = 160;
+    const float rowX = ImGui::GetCursorPosX(), rowW = ImGui::GetContentRegionAvail().x;
+    const float leftW = rowW - orb * s - 30 * s;
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + leftW);
+    ImGui::PushFont(fonts().bold, std::round(30.0f * s));
+    ImGui::TextUnformatted("Make a game smoother");
+    ImGui::PopFont();
+    ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xb4c6e4));
+    ImGui::PushFont(fonts().regular, std::round(16.0f * s));
+    ImGui::TextWrapped("Press Start, then click the game's window. When the countdown ends, Syluxium Motion starts "
+                       "generating frames in that game.");
+    ImGui::PopFont();
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Profile");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(250 * s);
+    const std::string shown = hookProfile_ == "auto" ? "Auto (match the game, else Default)" : hookProfile_;
+    if (ImGui::BeginCombo("##profile", shown.c_str())) {
+        if (ImGui::Selectable("Auto (match the game, else Default)", hookProfile_ == "auto")) hookProfile_ = "auto";
+        if (ImGui::Selectable("Default", hookProfile_ == "Default")) hookProfile_ = "Default";
+        for (const auto& g : config_.games)
+            if (ImGui::Selectable(g.name.c_str(), hookProfile_ == g.name)) hookProfile_ = g.name;
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine(0, 18 * s);
+    ImGui::TextUnformatted("Countdown");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(110 * s);
+    int delay = config_.hookDelaySeconds;
+    if (ImGui::InputInt("##delay", &delay, 1, 5)) {
+        config_.hookDelaySeconds = std::clamp(delay, 1, 60);
+        edited();
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted("s");
+    if (!status_.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, statusError_ ? col::rgb(0xfca5a5) : col::rgb(0x7dd3fc));
+        ImGui::TextWrapped("%s", status_.c_str());
+        ImGui::PopStyleColor();
+    }
+    std::string setup;
+    if (!layer_.installed && !layer_.systemInstalled) setup = "The LiquidFrames layer isn't set up yet.";
+    else if (layer_.installed && !layer_.installedClickToHook)
+        setup = "The layer is in launch-option mode: only games started with LIQUIDFRAMES=1 can be hooked.";
+    else if (layer_.installed && !layer_.pointsToThisBuild && !layer_.libraryPath.empty())
+        setup = "The layer was set up from another copy of LiquidFrames.";
+    if (!setup.empty()) {
+        hint((setup + " Games started after setup can be hooked.").c_str());
+        if (primaryButton("Set up click to hook")) {
+            config_.hookMode = HookMode::Click;
+            edited();
+            std::string err;
+            if (!installLayer(true, &err)) setStatus(err, true);
+            refreshLayer();
+        }
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    ImGui::SameLine(rowX + rowW - orb * s);
+    const float groupH = ImGui::GetItemRectSize().y;
+    if (groupH > orb * s) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (groupH - orb * s) * 0.5f);
+    const std::string orbLabel = probing_ ? "..." : countdown_ > 0 ? std::to_string(countdown_) : "Start";
+    if (bigRoundButton((orbLabel + "##orb").c_str(), orb, !probing_)) {
+        if (countdown_ > 0) {
+            countdown_ = 0;
+            setStatus("Cancelled.", false);
+        } else {
+            startHook();
+        }
+    }
+    endHero();
+
+    runningGames();
+
+    if (ImGui::BeginTable("##tiles", 3, ImGuiTableFlags_SizingStretchSame, ImVec2(0, 0))) {
+        ImGui::TableNextColumn();
+        beginCard("##engine", "Engine", col::tile, 18);
+        bool canRun = false;
+        for (const auto& g : gpus_) canRun = canRun || g.canRunFrameGen();
+        badge(canRun ? "Ready" : "No suitable GPU", canRun ? Status::Good : Status::Bad);
+        const auto& d = config_.defaults;
+        hint("Syluxium Motion, built in.");
+        hint(d.adaptive ? fmt("Default: adaptive, up to %dx", d.maxMultiplier).c_str()
+                        : fmt("Default: %dx fixed", d.multiplier).c_str());
+        endCard();
+
+        ImGui::TableNextColumn();
+        beginCard("##layer", "Click to hook", col::tile, 18);
+        if (layer_.installed && layer_.pointsToThisBuild) {
+            badge("Ready", Status::Good);
+            hint(layer_.installedClickToHook ? "Games started from now on can be hooked."
+                                             : "Launch option mode: LIQUIDFRAMES=1 %command%");
+        } else if (layer_.systemInstalled && !layer_.installed) {
+            badge("Ready (system)", Status::Good);
+            hint("Installed by a package.");
+        } else {
+            badge(layer_.installed ? "Other copy" : "Not set up", Status::Warn);
+            hint(layer_.libraryPath.empty() ? "The layer wasn't found next to the app."
+                 : layer_.installed         ? "Set up from a different copy of LiquidFrames."
+                                            : "One click, per user, no root.");
+            if (!layer_.libraryPath.empty() && primaryButton(layer_.installed ? "Use this copy" : "Set up")) {
+                std::string err;
+                installLayer(config_.hookMode == HookMode::Click, &err);
+                refreshLayer();
+            }
+        }
+        endCard();
+
+        ImGui::TableNextColumn();
+        beginCard("##gpus", "GPUs", col::tile, 18);
+        if (gpus_.empty()) {
+            badge("None", Status::Bad);
+            hint(gpuError_.c_str());
+        } else {
+            int share = 0;
+            for (const auto& g : gpus_) share += g.canShareAcrossGpus();
+            badge(gpus_.size() > 1 && share > 1 ? "Dual-GPU ready"
+                                                : fmt("%zu GPU%s", gpus_.size(), gpus_.size() == 1 ? "" : "s").c_str(),
+                  Status::Good);
+            for (const auto& g : gpus_) hint(shortGpuName(g.name).c_str());
+        }
+        endCard();
+        ImGui::EndTable();
+    }
+
+    beginCard("##how", "How it works");
+    if (ImGui::BeginTable("##steps", 3, ImGuiTableFlags_SizingStretchSame)) {
+        const char* titles[] = {"Set up once", "Start your game", "Press Start, click the game"};
+        const char* texts[] = {"Click to hook installs a small Vulkan layer for your user. No root, nothing else to install.",
+                               "Vulkan, DXVK and VKD3D-Proton games: most Steam and Proton games.",
+                               "Syluxium Motion adds frames in between the real ones. Adaptive mode fills your display's "
+                               "refresh rate."};
+        for (int i = 0; i < 3; ++i) {
+            ImGui::TableNextColumn();
+            stepNumber(i + 1);
+            ImGui::SameLine(0, 12 * s);
+            ImGui::BeginGroup();
+            textBold(titles[i]);
+            hint(texts[i]);
+            ImGui::EndGroup();
+        }
+        ImGui::EndTable();
+    }
+    const size_t n = config_.games.size();
+    hint(n == 0 ? "Every game uses the Default profile. Add games under Games to tune them one by one."
+                : fmt("%zu game%s with %s own settings under Games.", n, n == 1 ? "" : "s", n == 1 ? "its" : "their").c_str());
+    endCard();
+}
+
+void App::runningGames() {
+    beginCard("##running", "Running games");
+    if (running_.empty()) {
+        hint("No games with LiquidFrames are running yet. Vulkan, DXVK and VKD3D-Proton games pick it up when they "
+             "start, once click to hook is set up.");
+    } else if (ImGui::BeginTable("##run", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit |
+                                                 ImGuiTableFlags_PadOuterX)) {
+        ImGui::TableSetupColumn("Program", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("PID");
+        ImGui::TableSetupColumn("Size");
+        ImGui::TableSetupColumn("State");
+        ImGui::TableSetupColumn("FPS");
+        ImGui::TableSetupColumn("");
+        ImGui::TableHeadersRow();
+        for (const auto& l : running_) {
+            ImGui::PushID(l.pid);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(l.process.c_str());
+            if (!l.note.empty()) tooltip(l.note.c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", l.pid);
+            ImGui::TableNextColumn();
+            if (l.width) ImGui::Text("%ux%u", l.width, l.height);
+            else ImGui::TextDisabled("-");
+            ImGui::TableNextColumn();
+            const ImU32 c = !l.note.empty() ? col::rgb(0xfcd34d) : l.active ? col::rgb(0x6ee7b7) : col::muted;
+            ImGui::PushStyleColor(ImGuiCol_Text, c);
+            if (l.active) ImGui::Text("Hooked - %s", l.profile.c_str());
+            else ImGui::TextUnformatted(l.note.empty() ? "Idle" : "Idle - problem");
+            ImGui::PopStyleColor();
+            if (!l.note.empty()) tooltip(l.note.c_str());
+            ImGui::TableNextColumn();
+            if (l.active && l.fps > 0) {
+                if (l.outputFps > l.fps * 1.2) ImGui::Text("%.0f -> %.0f", l.fps, l.outputFps);
+                else ImGui::Text("%.0f", l.fps);
+                tooltip("Game frames per second -> frames shown, including generated frames");
+            } else {
+                ImGui::TextDisabled("-");
+            }
+            ImGui::TableNextColumn();
+            if (l.active ? button("Unhook") : primaryButton("Hook")) hook(l.pid, !l.active);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    endCard();
+}
+
+void App::gamesPage() {
+    const float s = scale();
+    heading("Games");
+    hint("Each game can have its own settings. Games without a profile use Default. Changes are saved automatically "
+         "and apply the next time you hook the game (or start it).");
+
+    const float listW = 270 * s;
+    ImGui::BeginGroup();
+    beginCard("##list", nullptr, col::rgb(0x0d1830), 10, 270);
+    if (ImGui::Selectable("Default (all games)", selected_ == 0, 0, ImVec2(listW - 20 * s, 0))) { selected_ = 0; loadEditor(); }
+    for (int i = 0; i < int(config_.games.size()); ++i) {
+        ImGui::PushID(i);
+        if (ImGui::Selectable(config_.games[size_t(i)].name.c_str(), selected_ == i + 1, 0, ImVec2(listW - 20 * s, 0))) {
+            selected_ = i + 1;
+            loadEditor();
+        }
+        ImGui::PopID();
+    }
+    ImGui::Dummy(ImVec2(listW - 20 * s, 8 * s));
+    endCard();
+    if (primaryButton("Add game")) {
+        openNewProfile_ = true;
+        newName_[0] = newExe_[0] = 0;
+        runningExes_.clear();
+        for (const auto& p : listUserProcesses()) runningExes_.push_back(p.name + (p.wine ? "  (Wine/Proton)" : ""));
+    }
+    ImGui::SameLine();
+    if (button("Duplicate")) {
+        Profile copy = *current();
+        copy.name += " (copy)";
+        if (selected_ == 0) copy.match.clear();
+        config_.games.push_back(copy);
+        selected_ = int(config_.games.size());
+        loadEditor();
+        edited();
+    }
+    ImGui::SameLine();
+    if (button("Remove", selected_ > 0)) {
+        config_.games.erase(config_.games.begin() + (selected_ - 1));
+        selected_ = std::min(selected_, int(config_.games.size()));
+        loadEditor();
+        edited();
+    }
+    ImGui::EndGroup();
+    if (ImGui::GetItemRectSize().x < listW) {}
+    ImGui::SameLine(listW + 50 * s);
+
+    ImGui::BeginGroup();
+    Profile* p = current();
+    const bool isDefault = p == &config_.defaults;
+    const float labelW = 190;
+    const float ctrlW = std::max(200.0f * s, ImGui::GetContentRegionAvail().x - labelW * s - 40 * s);
+    if (!isDefault) {
+        beginCard("##ident", "Game");
+        label("Name", labelW);
+        ImGui::SetNextItemWidth(ctrlW);
+        if (ImGui::InputText("##name", nameBuf_, sizeof nameBuf_, ImGuiInputTextFlags_EnterReturnsTrue) ||
+            ImGui::IsItemDeactivatedAfterEdit()) storeIdentity();
+        label("Executables", labelW);
+        ImGui::SetNextItemWidth(ctrlW);
+        if (ImGui::InputText("##match", matchBuf_, sizeof matchBuf_, ImGuiInputTextFlags_EnterReturnsTrue) ||
+            ImGui::IsItemDeactivatedAfterEdit()) storeIdentity();
+        hint("Comma-separated. Proton games match their Windows .exe name; native games their Linux binary name.");
+        endCard();
+    }
+
+    beginCard("##fg", "Frame generation");
+    bool changed = false;
+    changed |= checkbox("Generate frames", &p->frameGen);
+    ImGui::BeginDisabled(!p->frameGen);
+    ImGui::BeginDisabled(p->adaptive);
+    label("Multiplier", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    if (ImGui::BeginCombo("##mult", fmt("%dx  (%d generated per real frame)", p->multiplier, p->multiplier - 1).c_str())) {
+        for (int m = 2; m <= 8; ++m)
+            if (ImGui::Selectable(fmt("%dx  (%d generated per real frame)", m, m - 1).c_str(), p->multiplier == m)) {
+                p->multiplier = m;
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    changed |= checkbox("Adaptive: fill the display's refresh rate", &p->adaptive);
+    ImGui::BeginDisabled(!p->adaptive);
+    label("Up to", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    if (ImGui::BeginCombo("##maxm", fmt("%dx", p->maxMultiplier).c_str())) {
+        for (int m = 2; m <= 8; ++m)
+            if (ImGui::Selectable(fmt("%dx", m).c_str(), p->maxMultiplier == m)) {
+                p->maxMultiplier = m;
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    label("Real frames only below", labelW);
+    int minFps = int(std::lround(p->minBaseFps));
+    if (sliderInt("##minfps", &minFps, 0, 120, minFps == 0 ? "Off" : "%d fps", ctrlW)) {
+        p->minBaseFps = minFps;
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    hint("Adaptive generates as many frames as your display shows (2.5x, 3.2x...) and times each one to when it's "
+         "shown: the smoothest option. Use it with V-Sync.");
+    label("Flow scale", labelW);
+    int flow = int(std::lround(p->flowScale * 100));
+    if (sliderInt("##flow", &flow, 25, 100, "%d%%", ctrlW)) {
+        p->flowScale = flow / 100.0;
+        changed = true;
+    }
+    hint("Lower flow scale is faster; 50-75% suits 1440p and 4K.");
+    changed |= checkbox("Performance mode (faster motion estimation, for weaker GPUs)", &p->performanceMode);
+    changed |= checkbox("HDR", &p->hdr);
+    ImGui::EndDisabled();
+    label("Present mode", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    if (ImGui::BeginCombo("##present", std::string(displayName(p->presentMode)).c_str())) {
+        for (auto m : kPresentModes)
+            if (ImGui::Selectable(std::string(displayName(m)).c_str(), p->presentMode == m)) {
+                p->presentMode = m;
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::BeginDisabled(!p->frameGen);
+    changed |= checkbox("Allow tearing (frame generation above the refresh rate) - experimental", &p->allowTearing);
+    if (p->allowTearing) {
+        label("Target fps", labelW);
+        if (sliderInt("##tearfps", &p->tearingTargetFps, 60, 500, "%d fps", ctrlW)) changed = true;
+        hint("Adaptive aims for this many frames per second; a fixed multiplier always generates all its frames.");
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
+    ImGui::TextWrapped("%s", p->allowTearing
+        ? "Experimental. V-Sync is turned off (present mode Immediate): you will see tearing, horizontal lines where "
+          "two frames meet. Your display still shows only its refresh rate in full; frames above it appear as slices "
+          "and can make motion respond slightly sooner, at the cost of extra GPU load, heat and power. Pacing and "
+          "picture quality aren't tuned for this mode, and some drivers or compositors may still hold frames back. "
+          "Use at your own risk."
+        : "Allow tearing is experimental: it turns V-Sync off, and you will see tearing.");
+    ImGui::PopStyleColor();
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!p->frameGen);
+    label("Frame gen GPU", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    auto gpuLabel = [&](const std::string& uuid) -> std::string {
+        if (uuid.empty()) return "Same GPU as the game";
+        for (const auto& g : gpus_)
+            if (g.uuidString() == uuid) return shortGpuName(g.name);
+        return uuid + " (not present)";
+    };
+    if (ImGui::BeginCombo("##fggpu", gpuLabel(p->frameGenGpu).c_str())) {
+        if (ImGui::Selectable("Same GPU as the game", p->frameGenGpu.empty())) { p->frameGenGpu.clear(); changed = true; }
+        for (const auto& g : gpus_) {
+            const std::string u = g.uuidString();
+            if (ImGui::Selectable((shortGpuName(g.name) + "##" + u).c_str(), p->frameGenGpu == u)) {
+                p->frameGenGpu = u;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (!p->frameGenGpu.empty()) {
+        changed |= checkbox("My monitor is connected to the frame generation GPU", &p->displayOnFrameGenGpu);
+        hint("Dual-GPU: the game renders on its GPU and this one generates the frames. With the monitor on this GPU, it "
+             "shows them too and nothing goes back over PCIe.");
+    } else {
+        hint("Frame generation runs on the GPU that renders the game.");
+    }
+    ImGui::EndDisabled();
+    endCard();
+
+    beginCard("##scale", "Upscaling");
+    label("Scaler", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    if (ImGui::BeginCombo("##scaler", std::string(displayName(p->scaling)).c_str())) {
+        for (auto m : kScalingModes)
+            if (ImGui::Selectable(std::string(displayName(m)).c_str(), p->scaling == m)) {
+                p->scaling = m;
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    ImGui::BeginDisabled(p->scaling == ScalingMode::Off);
+    label("Render resolution", labelW);
+    int rs = int(std::lround(p->renderScale * 100));
+    if (sliderInt("##rs", &rs, 33, 100, "%d%%", ctrlW)) { p->renderScale = rs / 100.0; changed = true; }
+    ImGui::BeginDisabled(p->scaling != ScalingMode::FSR1);
+    label("Sharpness", labelW);
+    int sh = int(std::lround(p->sharpness * 100));
+    if (sliderInt("##sharp", &sh, 0, 100, "%d%%", ctrlW)) { p->sharpness = sh / 100.0; changed = true; }
+    ImGui::EndDisabled();
+    changed |= checkbox("Make the game fullscreen when hooked", &p->fullscreenOnHook);
+    ImGui::EndDisabled();
+    hint("When hooked, the game renders at the render resolution and is upscaled to the full window. Set the game "
+         "itself to windowed or borderless. Integer and nearest neighbor suit pixel-art games.");
+    endCard();
+
+    beginCard("##compat", "Compatibility");
+    label("Report GPU as", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    {
+        const auto current = parseReportedGpu(p->reportGpu);
+        const std::string shown = current ? current->name : "The real GPU (no change)";
+        if (ImGui::BeginCombo("##reportgpu", shown.c_str())) {
+            if (ImGui::Selectable("The real GPU (no change)", !current)) { p->reportGpu.clear(); changed = true; }
+            uint32_t lastVendor = 0;
+            for (const auto& g : reportedGpuList()) {
+                if (g.vendor != lastVendor) {
+                    ImGui::SeparatorText(vendorName(g.vendor));
+                    lastVendor = g.vendor;
+                }
+                const bool sel = current && current->vendor == g.vendor && current->device == g.device;
+                if (ImGui::Selectable((g.name + "##" + reportedGpuSpec(g)).c_str(), sel)) {
+                    p->reportGpu = reportedGpuSpec(g);
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+    hint("For games that refuse to start on GPUs they don't list as supported: the game is told it runs on the "
+         "GPU chosen here. Your own GPU still does the work, so it can't add features the game really needs. "
+         "Applies when the game starts. Same-brand choices are the safest.");
+    endCard();
+
+    beginCard("##launch", "Steam launch option");
+    const std::string opt = isDefault ? "LIQUIDFRAMES=1 %command%"
+                                      : "LIQUIDFRAMES=1 LIQUIDFRAMES_PROFILE=\"" + p->name + "\" %command%";
+    hint("Instead of hooking from Home, start the game with frame generation on:");
+    ImGui::PushStyleColor(ImGuiCol_Text, col::cardTitle);
+    ImGui::TextUnformatted(opt.c_str());
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    if (button("Copy")) ImGui::SetClipboardText(opt.c_str());
+    endCard();
+    if (changed) edited();
+    ImGui::EndGroup();
+
+    newProfilePopup();
+}
+
+void App::newProfilePopup() {
+    const float s = scale();
+    if (openNewProfile_) {
+        ImGui::OpenPopup("New game");
+        openNewProfile_ = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(520 * s, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * s, 20 * s));
+    if (ImGui::BeginPopupModal("New game", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar)) {
+        cardTitle("New game");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##running", "Pick a running program...")) {
+            for (const auto& e : runningExes_)
+                if (ImGui::Selectable(e.c_str())) {
+                    std::string exe = e.substr(0, e.find("  ("));
+                    std::snprintf(newExe_, sizeof newExe_, "%s", exe.c_str());
+                    if (!newName_[0]) {
+                        std::string n = exe;
+                        if (n.size() > 4 && toLower(n.substr(n.size() - 4)) == ".exe") n.resize(n.size() - 4);
+                        std::snprintf(newName_, sizeof newName_, "%s", n.c_str());
+                    }
+                }
+            ImGui::EndCombo();
+        }
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##nn", "Profile name, e.g. Elden Ring", newName_, sizeof newName_);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##ne", "Executable, e.g. eldenring.exe", newExe_, sizeof newExe_);
+        hint("Start the game first to pick it from the list. Proton games match their Windows .exe name; native games "
+             "match the Linux binary name.");
+        const bool ok = newName_[0] && std::string(newName_) != "Default" && !config_.findGame(newName_);
+        if (primaryButton("Add", ok)) {
+            Profile p = config_.defaults;
+            p.name = newName_;
+            p.match.clear();
+            if (newExe_[0]) p.match.push_back(newExe_);
+            config_.games.push_back(p);
+            selected_ = int(config_.games.size());
+            loadEditor();
+            edited();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}
+
+void App::gpusPage() {
+    heading("GPUs");
+    hint("Every Vulkan GPU in the system. Frame generation needs external memory and semaphores; dual-GPU frame "
+         "generation also needs host memory import on both GPUs.");
+    if (gpus_.empty()) hint(("No Vulkan GPU found: " + gpuError_).c_str());
+    else if (gpus_.size() == 1) hint("One GPU found. Frame generation runs on it alongside the game.");
+    else hint(fmt("%zu GPUs found. Pick the frame generation GPU per game under Games.", gpus_.size()).c_str());
+
+    beginCard("##gputable");
+    if (ImGui::BeginTable("##g", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX)) {
+        for (const char* h : {"GPU", "Vendor", "Type", "Driver", "Memory", "PCI", "FP16", "Frame gen", "Dual-GPU"})
+            ImGui::TableSetupColumn(h, std::strcmp(h, "GPU") == 0 ? ImGuiTableColumnFlags_WidthStretch : 0);
+        ImGui::TableHeadersRow();
+        auto yesNo = [](bool v) {
+            ImGui::PushStyleColor(ImGuiCol_Text, v ? col::rgb(0x6ee7b7) : col::rgb(0xfca5a5));
+            ImGui::TextUnformatted(v ? "Yes" : "No");
+            ImGui::PopStyleColor();
+        };
+        for (const auto& g : gpus_) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(shortGpuName(g.name).c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(std::string(vendorName(g.vendor)).c_str());
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(std::string(typeName(g.type)).c_str());
+            ImGui::TableNextColumn(); ImGui::Text("%s %s", g.driverName.c_str(), g.driverVersion.c_str());
+            ImGui::TableNextColumn(); ImGui::Text("%.1f GiB", double(g.localMemoryBytes) / (1024.0 * 1024.0 * 1024.0));
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(g.pciAddress.empty() ? "-" : g.pciAddress.c_str());
+            ImGui::TableNextColumn(); yesNo(g.shaderFloat16);
+            ImGui::TableNextColumn(); yesNo(g.canRunFrameGen());
+            ImGui::TableNextColumn(); yesNo(g.canShareAcrossGpus());
+        }
+        ImGui::EndTable();
+    }
+    endCard();
+
+    beginCard("##dualhow", "How dual-GPU frame generation works");
+    hint("The game renders on your main GPU. Each finished frame is copied into system RAM that both GPUs can read; the "
+         "second GPU generates the in-between frames and sends them back for display. The main GPU only does the "
+         "copies, so it keeps its power for the game. Any mix of AMD, NVIDIA and Intel GPUs should work (tested so far: AMD). If your monitor is "
+         "plugged into the second GPU, tick \"My monitor is connected to the frame generation GPU\" in the profile and "
+         "that GPU shows the frames itself. Dual-GPU adds about one frame of latency.");
+    endCard();
+    if (button("Rescan")) refreshGpus();
+}
+
+void App::settingsPage() {
+    heading("Settings");
+    beginCard("##layerset", "Click to hook");
+    hint("Installed per user in ~/.local/share/vulkan/implicit_layer.d (no root). In click-to-hook mode it loads idle "
+         "into Vulkan programs and only acts on the one you hook; DISABLE_LIQUIDFRAMES=1 always keeps it out of a "
+         "program.");
+    if (layer_.installed && layer_.pointsToThisBuild) badge("Installed", Status::Good);
+    else if (layer_.installed) badge("Installed from another copy", Status::Warn);
+    else if (layer_.systemInstalled) badge("Installed system-wide", Status::Good);
+    else badge("Not installed", Status::Warn);
+    std::string d = "Manifest: " + prettyPath(layer_.manifestPath.string());
+    if (layer_.installed && !layer_.installedLibrary.empty()) d += "\nLibrary: " + prettyPath(layer_.installedLibrary);
+    if (layer_.libraryPath.empty()) d += "\nThis copy's layer library was not found next to the app.";
+    else if (!layer_.pointsToThisBuild) d += "\nThis copy: " + prettyPath(layer_.libraryPath.string());
+    hint(d.c_str());
+    label("Hook mode", 130);
+    ImGui::SetNextItemWidth(-1);
+    const char* modes[] = {"Click to hook: load idle into every Vulkan program",
+                           "Launch option only: programs started with LIQUIDFRAMES=1"};
+    int mode = config_.hookMode == HookMode::Click ? 0 : 1;
+    if (ImGui::Combo("##hookmode", &mode, modes, 2)) {
+        config_.hookMode = mode == 0 ? HookMode::Click : HookMode::Launch;
+        edited();
+        if (layer_.installed) {
+            std::string err;
+            installLayer(config_.hookMode == HookMode::Click, &err);
+            refreshLayer();
+        }
+    }
+    if (primaryButton(layer_.installed && !layer_.pointsToThisBuild ? "Switch to this copy" : "Install",
+                      !layer_.libraryPath.empty() && !layer_.pointsToThisBuild)) {
+        std::string err;
+        installLayer(config_.hookMode == HookMode::Click, &err);
+        refreshLayer();
+    }
+    ImGui::SameLine();
+    if (button("Uninstall", layer_.installed)) {
+        std::string err;
+        uninstallLayer(&err);
+        refreshLayer();
+    }
+    endCard();
+
+    beginCard("##cfgfile", "Configuration file");
+    hint((prettyPath(defaultConfigPath().string()) +
+          "\nPlain TOML; the layer reads it when a game starts. Set LIQUIDFRAMES_CONFIG to use another file.").c_str());
+    if (button("Open folder")) openExternal(defaultConfigPath().parent_path().string());
+    endCard();
+
+    beginCard("##about", "About");
+    textBold("LiquidFrames " LIQUIDFRAMES_VERSION);
+    hint("Copyright (c) 2026 Syluxium Industries. Free software under the GNU AGPL-3.0-or-later.");
+    hint("Frame generation: Syluxium Motion, our own engine (open source, MIT License).");
+    hint("Components under the MIT License: Syluxium Motion, AMD FidelityFX Super Resolution 1, Dear ImGui, toml11, Vulkan-Headers. "
+         "Their licences are in THIRD_PARTY_NOTICES.md.");
+    ImGui::Dummy(ImVec2(0, 4));
+    if (button("     Support LiquidFrames")) openExternal("https://liquidframes.syluxium.com/support/");
+    {
+        const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
+        const float h = ImGui::GetFontSize() * 0.62f;
+        const ImVec2 c(r0.x + ImGui::GetStyle().FramePadding.x + h * 0.6f, (r0.y + r1.y) * 0.5f - h * 0.08f);
+        const float rr = h * 0.29f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImU32 pink = IM_COL32(0xf4, 0x72, 0xb6, 0xff);
+        dl->AddCircleFilled(ImVec2(c.x - rr * 0.95f, c.y - rr * 0.35f), rr, pink, 20);
+        dl->AddCircleFilled(ImVec2(c.x + rr * 0.95f, c.y - rr * 0.35f), rr, pink, 20);
+        dl->AddTriangleFilled(ImVec2(c.x - rr * 1.9f, c.y - rr * 0.05f), ImVec2(c.x + rr * 1.9f, c.y - rr * 0.05f),
+                              ImVec2(c.x, c.y + rr * 2.1f), pink);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("If you like LiquidFrames, you can support its development with any amount.");
+    ImGui::SameLine();
+    if (button("Help & feedback")) openExternal("https://forum.syluxium.com/");
+    ImGui::SameLine();
+    if (button("Website")) openExternal("https://liquidframes.syluxium.com/");
+    endCard();
+}
+
+}

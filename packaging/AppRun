@@ -1,0 +1,9 @@
+#!/bin/sh
+# Copyright (c) 2026 Syluxium Industries
+# SPDX-License-Identifier: AGPL-3.0-or-later
+HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+if [ "$1" = "cli" ]; then
+    shift
+    exec "$HERE/usr/bin/liquidframes-cli" "$@"
+fi
+exec "$HERE/usr/bin/liquidframes" "$@"

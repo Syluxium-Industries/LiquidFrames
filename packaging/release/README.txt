@@ -14,7 +14,7 @@ FIRST STEPS
   3. Press Start in LiquidFrames and click the game's window.
 
 REQUIREMENTS
-  64-bit Linux with glibc 2.36 or newer and a Vulkan 1.3 driver (Mesa RADV/ANV or NVIDIA).
+  64-bit Linux with glibc 2.36 or newer and a Vulkan 1.2 driver or newer (Mesa RADV/ANV or NVIDIA).
 
 UNINSTALL
   ~/.local/share/liquidframes/app/uninstall.sh            (per-user install)

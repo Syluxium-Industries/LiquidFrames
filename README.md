@@ -16,13 +16,14 @@ is its own: nothing else to buy or install.
   no launch options. Steam launch options (`LIQUIDFRAMES=1 %command%`) work too.
 - **Syluxium Motion.** Coarse-to-fine motion estimation on the GPU (two-channel matching,
   propagation, overlay detection) and motion-compensated interpolation at any point in time. About
-  1.1 ms per frame at 720p and 1.5 ms at 1080p on an RX 7700 XT; each extra frame costs under 0.1 ms.
+  1.3 ms per real frame at 720p, 2.0 ms at 1080p and 3.2 ms at 1440p on an RX 7700 XT; each extra
+  generated frame adds about 0.25-0.45 ms. Performance mode: about 1.35 ms at 1080p.
 - **Adaptive mode.** Instead of a fixed 2×/3×, it fills the display's refresh rate at any fraction
   (2.5×, 3.2×…) and times each frame to when it's shown, using the display's real timing
-  (`VK_EXT_present_timing`). A 40 fps game on a 100 Hz screen shows 100 fps with about 0.1 ms of
-  frame-time jitter (a fixed 2× gives 80 fps with 4.3 ms).
-- **Dual-GPU.** The game renders on one GPU while another generates the frames, in any mix of AMD,
-  NVIDIA and Intel.
+  (`VK_EXT_present_timing`). A 30 fps game on a 75 Hz screen shows 75 fps with under 0.1 ms of
+  frame-time jitter (a fixed 2× gives 60 fps with about 6 ms).
+- **Dual-GPU.** The game renders on one GPU while another generates the frames. Any mix of AMD, NVIDIA
+  and Intel should work; tested so far on AMD.
 - **Upscaling.** AMD FSR 1 with sharpening, integer, nearest and bilinear; the window goes fullscreen
   when hooked.
 - **Per-game profiles**, HDR and 10-bit output, Vulkan/DXVK/VKD3D-Proton games, Steam's container,

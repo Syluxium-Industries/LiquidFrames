@@ -1,6 +1,6 @@
 # FSR 2, 3 and 4 with LiquidFrames
 
-Syluxium Motion upscaling (FSR 1, integer, nearest, bilinear) works on any game, because it only needs
+LiquidFrames' own upscaling (FSR 1, integer, nearest, bilinear) works on any game, because it only needs
 the finished picture. FSR 2, 3 and 4 look better, but they need data that only the game has:
 motion vectors, depth and camera jitter. So they have to run **inside the game**. LiquidFrames then
 adds frame generation on top.
@@ -38,12 +38,12 @@ cards.
 
 ## Step 2: add frame generation with LiquidFrames
 
-In LiquidFrames, create a profile for the game under **Game profiles**:
+In LiquidFrames, add the game under **Games**:
 
 | Setting | Value | Why |
 |---|---|---|
-| Upscaler | **Off** | the game is already upscaling |
-| Multiplier | 2× or 3× | 2× gives the best quality |
+| Upscaling → Scaler | **Off** | the game is already upscaling |
+| Multiplier | 2× or 3×, or **Adaptive** | 2× gives the best quality; Adaptive fills your refresh rate |
 | Present mode | V-Sync (FIFO) | smooth, even pacing |
 | Frame gen GPU | your second GPU (optional) | keeps the main GPU's power for the game |
 
@@ -63,7 +63,8 @@ WINEDLLOVERRIDES="dxgi=n,b" LIQUIDFRAMES=1 %command%
 
 - Use FSR 2/3/4 **Quality** mode. Frame generation works best from a sharp, stable image, and
   artefacts in the upscaled image show up in the generated frames too.
-- With V-Sync and 2×, the game runs at half your refresh rate. Aim for at least 40–50 real fps:
-  below that, generated frames show more artefacts and input feels slower.
-- If a game has neither FSR nor DLSS (many older games), use Syluxium Motion **FSR 1** upscaling in
-  the profile instead.
+- With a fixed 2×, a game at half your refresh rate (for example 50 fps on 100 Hz) fills the screen;
+  Adaptive fills it from any frame rate. Aim for at least 40–50 real fps: below that, generated frames
+  show more artefacts and input feels slower.
+- If a game has neither FSR nor DLSS (many older games), use LiquidFrames' **FSR 1** upscaling in
+  the game's settings instead.

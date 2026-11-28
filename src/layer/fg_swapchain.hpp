@@ -111,6 +111,7 @@ struct FgSwapchainStats {
     double gameMs = 0, refreshMs = 0, step = 0, correction = 1, jitterMs = 0;
     int waiting = -1;
     double latencyMs = 0;
+    double startLatencyMs = 0;
 };
 
 struct PacingSetup {
@@ -120,6 +121,7 @@ struct PacingSetup {
     bool relative = false;
     bool vsync = true;
     bool tearing = false;
+    bool lowLatency = false;
     VkPresentModeKHR mode = VK_PRESENT_MODE_MAX_ENUM_KHR;
 };
 
@@ -132,10 +134,11 @@ public:
     int waiting() const;
     void drain();
     VkResult present(VkQueue queue, PFN_vkQueuePresentKHR next, VkPresentInfoKHR p, double spacing,
-                     double gameTime = -1);
+                     double gameTime = -1, double startTime = -1);
     void waitForDisplay(int extra, double maxMs);
     VkResult gameReports(VkPastPresentationTimingPropertiesEXT* props);
     double latencyMs() const { return latencyN_ ? latencySum_ / latencyN_ * 1e3 : 0; }
+    double startLatencyMs() const { return startN_ ? startSum_ / startN_ * 1e3 : 0; }
 
 private:
     GameDevice& gd_;
@@ -147,6 +150,7 @@ private:
     int presentsThisFrame_ = 0;
     struct Pending {
         double gameTime = -1;
+        double startTime = -1;
         VkPresentStageFlagsEXT gameStages = 0;
     };
     std::deque<Pending> pending_;
@@ -159,6 +163,9 @@ private:
     double latencySum_ = 0;
     int latencyN_ = 0;
     std::deque<double> latencies_;
+    double startSum_ = 0;
+    int startN_ = 0;
+    std::deque<double> starts_;
     std::chrono::steady_clock::time_point lastShown_ = std::chrono::steady_clock::now();
 };
 
@@ -238,6 +245,7 @@ private:
     FgSwapchainStats stats_;
     PacingSetup pacing_;
     Pacer pacer_;
+    double lastReturn_ = -1;
     std::unique_ptr<PresentTiming> timing_;
 };
 

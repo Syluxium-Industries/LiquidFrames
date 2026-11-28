@@ -65,7 +65,9 @@ double Pacer::jitter() const {
 Pacer::Plan Pacer::plan(int waiting) {
     Plan p;
     const double interval = gameInterval();
-    const uint32_t room = waiting < 0 ? cfg_.maxGenerated : uint32_t(std::max(0, cfg_.maxQueued - waiting - 1));
+    const double perInterval = refresh() > 0 && interval > 0 ? interval / refresh() : 1.0;
+    const int maxQueued = cfg_.batched ? std::max(cfg_.maxQueued, int(std::ceil(perInterval)) + 1) : cfg_.maxQueued;
+    const uint32_t room = waiting < 0 ? cfg_.maxGenerated : uint32_t(std::max(0, maxQueued - waiting - 1));
     if (!cfg_.adaptive) {
         p.count = std::min(cfg_.maxGenerated, room);
         for (uint32_t i = 0; i < p.count && i < p.times.size(); ++i) p.times[i] = float(i + 1) / float(p.count + 1);
@@ -86,7 +88,9 @@ Pacer::Plan Pacer::plan(int waiting) {
 
     if (waiting >= 0 && cfg_.targetFps <= 0) {
         waitingAvg_ = waitingAvg_ < 0 ? double(waiting) : waitingAvg_ * 0.8 + double(waiting) * 0.2;
-        const double off = waitingAvg_ - cfg_.targetWaiting;
+        const double perFrame = refresh() > 0 ? interval / refresh() : 1.0;
+        const double target = cfg_.targetWaiting + (cfg_.batched ? std::max(0.0, perFrame - 2.0) : 0.0);
+        const double off = waitingAvg_ - target;
         if (std::abs(off) > 1.0) correction_ += 0.01 * (off - std::copysign(1.0, off));
         else correction_ = 1.0 + (correction_ - 1.0) * 0.95;
         correction_ = std::clamp(correction_, 0.9, 1.4);
@@ -108,7 +112,7 @@ Pacer::Plan Pacer::plan(int waiting) {
         pos = next;
     }
     phase_ = std::clamp(pos + step - 1.0, 0.0, 0.999);
-    if (waiting >= cfg_.maxQueued && p.count > room) p.count = room;
+    if (waiting >= maxQueued && p.count > room) p.count = room;
     return p;
 }
 

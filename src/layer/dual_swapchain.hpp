@@ -104,9 +104,11 @@ private:
         uint64_t k = 0;
         uint32_t imageIndex = 0;
         double gameTime = -1;
+        double startTime = -1;
         Slot* slot = nullptr;
         Extras extras;
     } pending_;
+    double lastReturn_ = -1;
 
     std::thread worker_;
     std::mutex jobLock_;

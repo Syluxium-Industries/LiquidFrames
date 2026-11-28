@@ -15,6 +15,7 @@ struct PacerConfig {
     double minBaseFps = 0.0;
     int maxQueued = 3;
     double targetWaiting = 2.0;
+    bool batched = false;
     double targetFps = 0;
 };
 

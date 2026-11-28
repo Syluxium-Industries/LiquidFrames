@@ -82,6 +82,7 @@ Profile readProfile(const toml::value& t, const Profile& base) {
     p.sharpness = clampD(numberOr(t, "sharpness", p.sharpness), 0.0, 1.0);
     p.fullscreenOnHook = toml::find_or<bool>(t, "fullscreen_on_hook", p.fullscreenOnHook);
     p.allowTearing = toml::find_or<bool>(t, "allow_tearing", p.allowTearing);
+    p.lowLatency = toml::find_or<bool>(t, "low_latency", p.lowLatency);
     p.tearingTargetFps = std::clamp(int(toml::find_or<int64_t>(t, "tearing_target_fps", p.tearingTargetFps)), 30, 1000);
     return p;
 }
@@ -112,6 +113,7 @@ toml::ordered_value writeProfile(const Profile& p, bool withIdentity) {
     t["sharpness"] = p.sharpness;
     t["fullscreen_on_hook"] = p.fullscreenOnHook;
     t["allow_tearing"] = p.allowTearing;
+    t["low_latency"] = p.lowLatency;
     t["tearing_target_fps"] = p.tearingTargetFps;
     return t;
 }

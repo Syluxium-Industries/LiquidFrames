@@ -35,6 +35,7 @@ struct Profile {
     int maxMultiplier = 6;
     double minBaseFps = 0.0;
     bool allowTearing = false;
+    bool lowLatency = true;
     int tearingTargetFps = 240;
 
     std::string frameGenGpu;

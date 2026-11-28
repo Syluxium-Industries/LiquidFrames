@@ -339,7 +339,7 @@ VkResult DualGpuSwapchain::showPending(VkQueue queue, PFN_vkQueuePresentKHR next
     real.swapchainCount = 1;
     real.pSwapchains = &swapchain_;
     real.pImageIndices = &pending_.imageIndex;
-    const VkResult r = timing_->present(queue, next, real, spacing, pending_.gameTime);
+    const VkResult r = timing_->present(queue, next, real, spacing, pending_.gameTime, pending_.startTime);
     if (!pacing_.tearing) timing_->waitForDisplay(1, 100.0);
     pending_.valid = false;
     ++stats_.frames;
@@ -414,6 +414,7 @@ VkResult DualGpuSwapchain::present(VkQueue queue, uint32_t family, const VkPrese
     stats_.jitterMs = pacer_.jitter() * 1e3;
     stats_.waiting = timing_->waiting();
     stats_.latencyMs = timing_->latencyMs();
+    stats_.startLatencyMs = timing_->startLatencyMs();
     {
         std::lock_guard l(jobLock_);
         jobs_.push_back(Job{k, s.inDone, std::move(prevOut), s.plan, pacing_.pacer.adaptive});
@@ -422,11 +423,13 @@ VkResult DualGpuSwapchain::present(VkQueue queue, uint32_t family, const VkPrese
 
     pending_.valid = true;
     pending_.gameTime = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    pending_.startTime = lastReturn_;
     pending_.k = k;
     pending_.imageIndex = imageIndex;
     pending_.slot = &s;
     pending_.extras.capture(info->pNext);
     ++frame_;
+    lastReturn_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     return result;
 }
 

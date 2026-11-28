@@ -493,6 +493,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
     stats_.jitterMs = pacer_.jitter() * 1e3;
     stats_.waiting = waiting;
     stats_.latencyMs = timing_->latencyMs();
+    stats_.startLatencyMs = timing_->startLatencyMs();
     if (pacing_.pacer.adaptive || plan.count != generated_) ctx_->submit(k, plan.count, plan.times.data());
     else ctx_->submit(k);
     const double spacing = !pacing_.vsync && pacing_.relative ? plan.spacing : 0;
@@ -538,8 +539,17 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
             }
     real.waitSemaphoreCount = 1;
     real.pWaitSemaphores = &s.realReady;
-    const VkResult r = timing_->present(queue, next, real, spacing, gameTime);
+    const VkResult r = timing_->present(queue, next, real, spacing, gameTime, lastReturn_);
     if (!pacing_.tearing) timing_->waitForDisplay(1, 100.0);
+    if (pacing_.lowLatency) {
+        const uint64_t want = ctx_->inputReady(k);
+        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        wi.semaphoreCount = 1;
+        wi.pSemaphores = &timeline_;
+        wi.pValues = &want;
+        gd_.vkWaitSemaphores(gd_.device, &wi, kSecond / 10);
+    }
+    lastReturn_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 
     if (dumpFrame_ && k == dumpFrame_) dump(k);
     ++frame_;
@@ -563,7 +573,7 @@ PresentTiming::PresentTiming(GameDevice& gd, VkSwapchainKHR swapchain, const Pac
 }
 
 VkResult PresentTiming::present(VkQueue queue, PFN_vkQueuePresentKHR next, VkPresentInfoKHR p, double spacing,
-                                double gameTime) {
+                                double gameTime, double startTime) {
     if (!enabled_) return next(queue, &p);
     static const bool debug = std::getenv("LIQUIDFRAMES_TIMING_DEBUG") != nullptr;
     VkBaseInStructure* gamePrev = nullptr;
@@ -625,7 +635,7 @@ VkResult PresentTiming::present(VkQueue queue, PFN_vkQueuePresentKHR next, VkPre
         std::lock_guard g(lock_);
         ++queries_;
         ++presentsThisFrame_;
-        pending_.push_back(Pending{gameTime, gameStages});
+        pending_.push_back(Pending{gameTime, startTime, gameStages});
     }
     return r;
 }
@@ -727,6 +737,17 @@ void PresentTiming::drain() {
                     const double shown = double(past[i].pPresentStages[j].time) * 1e-9;
                     lastShown_ = std::chrono::steady_clock::now();
                     pacer_.displayed(shown);
+                    const double sl = shown - pend.startTime;
+                    if (pend.startTime > 0 && sl > 0 && sl < 1.0) {
+                        starts_.push_back(sl);
+                        startSum_ += sl;
+                        ++startN_;
+                        if (starts_.size() > 60) {
+                            startSum_ -= starts_.front();
+                            starts_.pop_front();
+                            --startN_;
+                        }
+                    }
                     const double lat = shown - gameTime;
                     if (gameTime > 0 && lat > 0 && lat < 1.0) {
                         latencies_.push_back(lat);

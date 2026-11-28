@@ -757,6 +757,11 @@ void App::gamesPage() {
         ImGui::EndCombo();
     }
     ImGui::BeginDisabled(!p->frameGen);
+    changed |= checkbox("Low latency (the game waits for the GPU each frame)", &p->lowLatency);
+    tooltip("When the GPU is the bottleneck, a game can queue up frames ahead of the GPU, and what you do shows up "
+            "late. With this on, the game starts its next frame only after the GPU has finished the last one: less lag, "
+            "and frame generation keeps up. Applies when frames are generated on the same GPU as the game. Turn it off only "
+            "if a game runs slower with it.");
     changed |= checkbox("Allow tearing (frame generation above the refresh rate) - experimental", &p->allowTearing);
     if (p->allowTearing) {
         label("Target fps", labelW);

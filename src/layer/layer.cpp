@@ -577,6 +577,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     liquidframes::layer::PacingSetup pacing;
     pacing.pacer.adaptive = profile.adaptive;
     pacing.pacer.minBaseFps = profile.minBaseFps;
+    pacing.lowLatency = profile.lowLatency;
     if (profile.allowTearing) {
         pacing.tearing = true;
         pacing.pacer.targetFps = profile.tearingTargetFps;
@@ -715,7 +716,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
             }
             std::unique_ptr<liquidframes::layer::Generator> fgs;
             if (dual) {
-                if (!pacing.tearing) { pacing.pacer.maxQueued = 4; pacing.pacer.targetWaiting = 1.5; }
+                if (!pacing.tearing) { pacing.pacer.maxQueued = 4; pacing.pacer.targetWaiting = 1.5; pacing.pacer.batched = true; }
                 fgs = std::make_unique<liquidframes::layer::DualGpuSwapchain>(*d->game, *engine, *out, info, generated,
                                                                         float(profile.flowScale), pacing);
                 log("dual-GPU: game on this GPU, frame generation on %s", engine->name().c_str());
@@ -839,8 +840,9 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                                 st.gameMs, st.refreshMs, st.step, st.correction, st.waiting, st.jitterMs);
                         }
                         if (active) {
+                            const auto st = remote->pacingStats();
                             std::lock_guard sg(g_session.lock);
-                            writeStatusLocked(g_session, fps, outFps);
+                            writeStatusLocked(g_session, fps, outFps, 0, st.jitterMs);
                         }
                         sc.frames = 0;
                         sc.windowStart = now;
@@ -909,8 +911,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                     log("%.1f fps (game), %.1f fps shown, %ux%u", fps, outFps, sc.extent.width, sc.extent.height);
                     if (fgs && fgs->stats().refreshMs > 0) {
                         const auto& st = fgs->stats();
-                        log("  pacing: game %.2f ms, refresh %.2f ms, step %.3f (x%.2f), %d presents waiting, display jitter %.2f ms, latency %.1f ms",
-                            st.gameMs, st.refreshMs, st.step, st.correction, st.waiting, st.jitterMs, st.latencyMs);
+                        log("  pacing: game %.2f ms, refresh %.2f ms, step %.3f (x%.2f), %d presents waiting, display jitter %.2f ms, latency %.1f ms, from frame start %.1f ms",
+                            st.gameMs, st.refreshMs, st.step, st.correction, st.waiting, st.jitterMs, st.latencyMs, st.startLatencyMs);
                     }
                 }
                 if (active) {

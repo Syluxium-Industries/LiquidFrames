@@ -27,6 +27,7 @@ public:
     bool relativeTargets() const { return relative_; }
     int waiting() const { return timing_ ? int(queries_ - reports_) : -1; }
     double refreshHint() const { return refreshHint_; }
+    void refreshFallback(double period) { if (refreshHint_ <= 0) refreshHint_ = period; }
     void drainTiming(const std::function<void(double)>& onShown);
 
     VkSemaphore shownTimeline() const { return shown_; }

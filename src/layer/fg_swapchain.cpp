@@ -560,6 +560,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
 
 PresentTiming::PresentTiming(GameDevice& gd, VkSwapchainKHR swapchain, const PacingSetup& setup, Pacer& pacer)
     : gd_(gd), swapchain_(swapchain), pacer_(pacer), stage_(setup.stage) {
+    if (setup.refreshFallback > 0) pacer_.refreshHint(setup.refreshFallback);
     enabled_ = setup.timing && gd_.presentTiming;
     if (!enabled_) return;
     if (gd_.vkSetSwapchainPresentTimingQueueSizeEXT(gd_.device, swapchain_, 64) != VK_SUCCESS) {
@@ -568,7 +569,7 @@ PresentTiming::PresentTiming(GameDevice& gd, VkSwapchainKHR swapchain, const Pac
     }
     VkSwapchainTimingPropertiesEXT tp{VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
     uint64_t counter = 0;
-    if (gd_.vkGetSwapchainTimingPropertiesEXT(gd_.device, swapchain_, &tp, &counter) == VK_SUCCESS)
+    if (gd_.vkGetSwapchainTimingPropertiesEXT(gd_.device, swapchain_, &tp, &counter) == VK_SUCCESS && tp.refreshDuration)
         pacer_.refreshHint(double(tp.refreshDuration) * 1e-9);
 }
 

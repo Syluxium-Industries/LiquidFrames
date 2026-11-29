@@ -123,6 +123,7 @@ struct PacingSetup {
     bool tearing = false;
     bool lowLatency = false;
     VkPresentModeKHR mode = VK_PRESENT_MODE_MAX_ENUM_KHR;
+    double refreshFallback = 0;
 };
 
 struct GameDevice;
@@ -176,6 +177,8 @@ public:
                              PFN_vkQueuePresentKHR next) = 0;
     virtual const FgSwapchainStats& stats() const = 0;
     virtual PresentTiming* timing() { return nullptr; }
+    virtual bool answersPresentWait() const { return false; }
+    virtual bool presentAccepted(uint64_t) { return false; }
 };
 
 class FgSwapchain : public Generator {

@@ -3,6 +3,8 @@
 
 #include "common/config.hpp"
 
+#include <cstdio>
+
 #include "common/paths.hpp"
 
 #include <toml.hpp>
@@ -74,6 +76,7 @@ Profile readProfile(const toml::value& t, const Profile& base) {
     p.maxMultiplier = std::clamp(toml::find_or<int>(t, "max_multiplier", p.maxMultiplier), 2, 8);
     p.minBaseFps = clampD(numberOr(t, "min_base_fps", p.minBaseFps), 0.0, 240.0);
     p.frameGenGpu = toml::find_or<std::string>(t, "frame_gen_gpu", p.frameGenGpu);
+    p.frameGenGpuModel = toml::find_or<std::string>(t, "frame_gen_gpu_model", p.frameGenGpuModel);
     p.reportGpu = toml::find_or<std::string>(t, "report_gpu", p.reportGpu);
     p.displayOnFrameGenGpu = toml::find_or<bool>(t, "display_on_frame_gen_gpu", p.displayOnFrameGenGpu);
     if (auto m = scalingModeFromString(toml::find_or<std::string>(t, "scaling", "")))
@@ -106,6 +109,7 @@ toml::ordered_value writeProfile(const Profile& p, bool withIdentity) {
     t["max_multiplier"] = p.maxMultiplier;
     t["min_base_fps"] = p.minBaseFps;
     t["frame_gen_gpu"] = p.frameGenGpu;
+    t["frame_gen_gpu_model"] = p.frameGenGpuModel;
     if (!p.reportGpu.empty()) t["report_gpu"] = p.reportGpu;
     t["display_on_frame_gen_gpu"] = p.displayOnFrameGenGpu;
     t["scaling"] = std::string(toString(p.scaling));
@@ -226,4 +230,30 @@ bool saveConfig(const Config& cfg, const std::filesystem::path& file, std::strin
     return true;
 }
 
+
+std::string gpuModel(const GpuIdentity& g) {
+    char id[16];
+    std::snprintf(id, sizeof id, "%04x:%04x", g.vendorId, g.deviceId);
+    return std::string(id) + " " + g.name;
+}
+
+std::string resolveGpu(const std::string& uuid, const std::string& model, const std::vector<GpuIdentity>& present) {
+    if (uuid.empty()) return uuid;
+    for (const auto& g : present)
+        if (g.uuid == uuid) return uuid;
+    if (model.size() < 9) return uuid;
+    const std::string ids = model.substr(0, 9), name = model.size() > 10 ? model.substr(10) : std::string();
+    const GpuIdentity* byId = nullptr;
+    const GpuIdentity* byName = nullptr;
+    int nId = 0, nName = 0;
+    for (const auto& g : present) {
+        if (gpuModel(g).compare(0, 9, ids) != 0) continue;
+        byId = &g;
+        ++nId;
+        if (g.name == name) { byName = &g; ++nName; }
+    }
+    if (nId == 1) return byId->uuid;
+    if (nName == 1) return byName->uuid;
+    return uuid;
+}
 }

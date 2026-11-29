@@ -18,4 +18,6 @@ PFN_vkVoidFunction surfaceHook(const char* name);
 
 std::optional<fg::NativeWindow> windowForSurface(VkSurfaceKHR surface);
 
+double windowRefreshPeriod(const fg::NativeWindow& window);
+
 }

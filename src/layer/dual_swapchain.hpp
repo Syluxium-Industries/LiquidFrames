@@ -32,6 +32,8 @@ public:
                      PFN_vkQueuePresentKHR next) override;
     const FgSwapchainStats& stats() const override { return stats_; }
     PresentTiming* timing() override { return timing_.get(); }
+    bool answersPresentWait() const override { return true; }
+    bool presentAccepted(uint64_t id) override;
 
     void dump(uint64_t k);
 
@@ -109,6 +111,11 @@ private:
         Extras extras;
     } pending_;
     double lastReturn_ = -1;
+    std::atomic<uint64_t> acceptedId_{0};
+    std::atomic<bool> waitLogged_{false};
+    bool sync_ = false;
+    bool fenceLogged_ = false;
+    std::vector<VkFence> lastOut_;
 
     std::thread worker_;
     std::mutex jobLock_;

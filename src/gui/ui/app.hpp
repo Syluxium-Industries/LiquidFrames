@@ -113,6 +113,7 @@ private:
     char newName_[128] = {};
     char newExe_[256] = {};
     std::vector<std::string> runningExes_;
+    std::string reportPath_, reportText_, reportError_;
 };
 
 }

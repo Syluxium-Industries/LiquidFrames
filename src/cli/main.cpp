@@ -4,6 +4,7 @@
 #include "common/config.hpp"
 #include "common/layer_install.hpp"
 #include "gpu/gpu.hpp"
+#include "gpu/report.hpp"
 #include "common/hook_ipc.hpp"
 #include "desktop/active_window.hpp"
 
@@ -28,6 +29,7 @@ int usage() {
         "\n"
         "Usage:\n"
         "  liquidframes-cli gpus                     List GPUs and what they support\n"
+        "  liquidframes-cli report                   Make a short text report for bug reports\n"
         "  liquidframes-cli profiles                 Show the config file and its profiles\n"
         "  liquidframes-cli layer [install|uninstall] Show or change the per-user layer install\n"
         "  liquidframes-cli hook list                List running programs that can be hooked\n"
@@ -45,7 +47,8 @@ int cmdGpus() {
     std::string err;
     auto gpus = enumerateGpus(&err);
     if (gpus.empty()) {
-        std::fprintf(stderr, "no GPUs found: %s\n", err.c_str());
+        std::fprintf(stderr, "no GPUs found: %s\n",
+                     err.empty() ? "Vulkan lists no devices (is a Vulkan driver installed for your GPU?)" : err.c_str());
         return 1;
     }
     for (size_t i = 0; i < gpus.size(); ++i) {
@@ -196,6 +199,15 @@ int main(int argc, char** argv) {
         return usage();
     const std::string cmd = argv[1];
     if (cmd == "gpus") return cmdGpus();
+    if (cmd == "report") {
+        const std::string text = buildReport();
+        std::string err;
+        const auto file = saveReport(text, &err);
+        std::fputs(text.c_str(), stdout);
+        if (file.empty()) std::fprintf(stderr, "\n%s\n", err.c_str());
+        else std::fprintf(stderr, "\nSaved as %s\n", file.c_str());
+        return file.empty() ? 1 : 0;
+    }
     if (cmd == "profiles") return cmdProfiles();
     if (cmd == "hook") return cmdHook(argc - 2, argv + 2);
     if (cmd == "layer") return cmdLayer(argc > 2 ? argv[2] : nullptr);

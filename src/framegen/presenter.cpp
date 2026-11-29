@@ -167,7 +167,7 @@ void Presenter::createSwapchain() {
                      : (ptc.presentStageQueries & VK_PRESENT_STAGE_REQUEST_DEQUEUED_BIT_EXT)
                          ? VK_PRESENT_STAGE_REQUEST_DEQUEUED_BIT_EXT
                          : VK_PRESENT_STAGE_QUEUE_OPERATIONS_END_BIT_EXT;
-            timing_ = (ptc.presentStageQueries & stage_) != 0;
+            timing_ = (ptc.presentStageQueries & stage_) != 0 && stage_ != VK_PRESENT_STAGE_QUEUE_OPERATIONS_END_BIT_EXT;
             relative_ = timing_ && ptc.presentAtRelativeTimeSupported;
         }
     }
@@ -201,7 +201,8 @@ void Presenter::createSwapchain() {
         } else {
             VkSwapchainTimingPropertiesEXT tp{VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT};
             uint64_t counter = 0;
-            if (dev_.vk().vkGetSwapchainTimingPropertiesEXT(dev_.handle(), swapchain_, &tp, &counter) == VK_SUCCESS)
+            if (dev_.vk().vkGetSwapchainTimingPropertiesEXT(dev_.handle(), swapchain_, &tp, &counter) == VK_SUCCESS &&
+                tp.refreshDuration)
                 refreshHint_ = double(tp.refreshDuration) * 1e-9;
         }
     }

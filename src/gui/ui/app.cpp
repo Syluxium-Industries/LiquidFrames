@@ -5,6 +5,7 @@
 
 #include "common/paths.hpp"
 #include "common/processes.hpp"
+#include "gpu/report.hpp"
 #include "common/reported_gpu.hpp"
 #include "platform/window.hpp"
 #include "ui/style.hpp"
@@ -193,6 +194,19 @@ App::~App() { saveNow(); }
 void App::refreshGpus() {
     gpuError_.clear();
     gpus_ = enumerateGpus(&gpuError_);
+    std::vector<GpuIdentity> present;
+    for (const auto& g : gpus_) present.push_back({g.uuidString(), g.vendorId, g.deviceId, g.name});
+    bool changed = false;
+    auto fix = [&](Profile& p) {
+        if (p.frameGenGpu.empty()) return;
+        const std::string now = resolveGpu(p.frameGenGpu, p.frameGenGpuModel, present);
+        if (now != p.frameGenGpu) { p.frameGenGpu = now; changed = true; }
+        for (const auto& g : present)
+            if (g.uuid == p.frameGenGpu && p.frameGenGpuModel != gpuModel(g)) { p.frameGenGpuModel = gpuModel(g); changed = true; }
+    };
+    fix(config_.defaults);
+    for (auto& g : config_.games) fix(g);
+    if (changed) edited();
 }
 
 void App::edited() {
@@ -657,7 +671,10 @@ void App::gamesPage() {
         openNewProfile_ = true;
         newName_[0] = newExe_[0] = 0;
         runningExes_.clear();
-        for (const auto& p : listUserProcesses()) runningExes_.push_back(p.name + (p.wine ? "  (Wine/Proton)" : ""));
+        for (const auto& l : ipc::listLayers())
+            if (!l.process.empty() && std::find(runningExes_.begin(), runningExes_.end(), l.process) == runningExes_.end())
+                runningExes_.push_back(l.process);
+        std::sort(runningExes_.begin(), runningExes_.end());
     }
     ImGui::SameLine();
     if (button("Duplicate")) {
@@ -788,11 +805,16 @@ void App::gamesPage() {
         return uuid + " (not present)";
     };
     if (ImGui::BeginCombo("##fggpu", gpuLabel(p->frameGenGpu).c_str())) {
-        if (ImGui::Selectable("Same GPU as the game", p->frameGenGpu.empty())) { p->frameGenGpu.clear(); changed = true; }
+        if (ImGui::Selectable("Same GPU as the game", p->frameGenGpu.empty())) {
+            p->frameGenGpu.clear();
+            p->frameGenGpuModel.clear();
+            changed = true;
+        }
         for (const auto& g : gpus_) {
             const std::string u = g.uuidString();
             if (ImGui::Selectable((shortGpuName(g.name) + "##" + u).c_str(), p->frameGenGpu == u)) {
                 p->frameGenGpu = u;
+                p->frameGenGpuModel = gpuModel({u, g.vendorId, g.deviceId, g.name});
                 changed = true;
             }
         }
@@ -889,10 +911,11 @@ void App::newProfilePopup() {
     if (ImGui::BeginPopupModal("New game", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar)) {
         cardTitle("New game");
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##running", "Pick a running program...")) {
+        ImGui::BeginDisabled(runningExes_.empty());
+        if (ImGui::BeginCombo("##running", runningExes_.empty() ? "No game is running" : "Pick a running game...")) {
             for (const auto& e : runningExes_)
                 if (ImGui::Selectable(e.c_str())) {
-                    std::string exe = e.substr(0, e.find("  ("));
+                    const std::string& exe = e;
                     std::snprintf(newExe_, sizeof newExe_, "%s", exe.c_str());
                     if (!newName_[0]) {
                         std::string n = exe;
@@ -902,12 +925,13 @@ void App::newProfilePopup() {
                 }
             ImGui::EndCombo();
         }
+        ImGui::EndDisabled();
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##nn", "Profile name, e.g. Elden Ring", newName_, sizeof newName_);
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##ne", "Executable, e.g. eldenring.exe", newExe_, sizeof newExe_);
-        hint("Start the game first to pick it from the list. Proton games match their Windows .exe name; native games "
-             "match the Linux binary name.");
+        hint("The list shows running Vulkan games only (not folders or files). Start the game first to pick it, or type "
+             "its name: Proton games match their Windows .exe name, native games the Linux binary name.");
         const bool ok = newName_[0] && std::string(newName_) != "Default" && !config_.findGame(newName_);
         if (primaryButton("Add", ok)) {
             Profile p = config_.defaults;
@@ -1012,6 +1036,25 @@ void App::settingsPage() {
         uninstallLayer(&err);
         refreshLayer();
     }
+    endCard();
+
+    beginCard("##report", "Report a problem");
+    hint("Makes a short text file for bug reports: versions, graphics cards and drivers, your LiquidFrames settings and "
+         "its recent messages. No user name, no files, no game data. For a problem with a game, start that game with "
+         "LiquidFrames first, then make the report.");
+    if (primaryButton("Create report")) {
+        reportError_.clear();
+        reportText_ = buildReport();
+        reportPath_ = saveReport(reportText_, &reportError_).string();
+    }
+    if (!reportPath_.empty()) {
+        ImGui::SameLine();
+        if (button("Copy text")) ImGui::SetClipboardText(reportText_.c_str());
+        ImGui::SameLine();
+        if (button("Show file")) openExternal(std::filesystem::path(reportPath_).parent_path().string());
+        hint(("Saved as " + prettyPath(reportPath_)).c_str());
+    }
+    if (!reportError_.empty()) hint(reportError_.c_str());
     endCard();
 
     beginCard("##cfgfile", "Configuration file");

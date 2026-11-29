@@ -56,6 +56,7 @@ DualGpuSwapchain::DualGpuSwapchain(GameDevice& gd, fg::Device& engine, VkSwapcha
     : gd_(gd), swapchain_(swapchain), extent_(info.imageExtent), format_(info.imageFormat), generated_(generated),
       pacing_(pacing), pacer_([&] { PacerConfig c = pacing.pacer; c.maxGenerated = generated; return c; }()) {
     timing_ = std::make_unique<PresentTiming>(gd_, swapchain_, pacing_, pacer_);
+    if (std::getenv("LIQUIDFRAMES_SYNC")) sync_ = true;
     if (!gd_.hostImport || !gd_.vkGetMemoryHostPointerPropertiesEXT)
         throw std::runtime_error("the game's GPU can't import host memory (VK_EXT_external_memory_host)");
     if (const char* d = std::getenv("LIQUIDFRAMES_DUMP"); d && *d) {
@@ -210,6 +211,12 @@ void DualGpuSwapchain::waitOutputs(Slot& s) {
         }
 }
 
+bool DualGpuSwapchain::presentAccepted(uint64_t id) {
+    if (!waitLogged_.exchange(true))
+        std::fprintf(stderr, "liquidframes: the game waits for each frame to be shown: answered when the frame is handed over\n");
+    return id <= acceptedId_.load();
+}
+
 void DualGpuSwapchain::Extras::capture(const void* pNext) {
     hasId = hasId2 = hasFence = hasMode = false;
     for (auto* b = static_cast<const VkBaseInStructure*>(pNext); b; b = b->pNext) {
@@ -361,6 +368,9 @@ VkResult DualGpuSwapchain::present(VkQueue queue, uint32_t family, const VkPrese
         result = showPending(queue, next);
         for (uint32_t i = 0; i < generated_; ++i)
             if (prevSlot->outPending[i]) prevOut.push_back(prevSlot->outDone[i]);
+    } else {
+        prevOut = std::move(lastOut_);
+        lastOut_.clear();
     }
 
     const uint64_t k = frame_;
@@ -428,7 +438,24 @@ VkResult DualGpuSwapchain::present(VkQueue queue, uint32_t family, const VkPrese
     pending_.imageIndex = imageIndex;
     pending_.slot = &s;
     pending_.extras.capture(info->pNext);
+    if (pending_.extras.hasMode && pacing_.mode != VK_PRESENT_MODE_MAX_ENUM_KHR) pending_.extras.modeValue = pacing_.mode;
+    if (pending_.extras.hasId2 || pending_.extras.hasId)
+        acceptedId_ = std::max(acceptedId_.load(), pending_.extras.hasId2 ? pending_.extras.id2Value : pending_.extras.idValue);
+    if (pending_.extras.hasFence && !sync_) {
+        if (!fenceLogged_) {
+            fenceLogged_ = true;
+            std::fprintf(stderr, "liquidframes: the game asks to be told when each frame is handed over: answered at once\n");
+        }
+        check(gd_.vkQueueSubmit(queue, 0, nullptr, pending_.extras.fenceValue), "answer present fence");
+        pending_.extras.hasFence = false;
+    }
     ++frame_;
+    if (sync_) {
+        const VkResult shown = showPending(queue, next);
+        if (shown != VK_SUCCESS) result = shown;
+        for (uint32_t i = 0; i < generated_; ++i)
+            if (s.outPending[i]) lastOut_.push_back(s.outDone[i]);
+    }
     lastReturn_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     return result;
 }

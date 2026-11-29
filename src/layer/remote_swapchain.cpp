@@ -6,6 +6,7 @@
 #include <chrono>
 
 #include "layer/dual_swapchain.hpp"
+#include "layer/surface_hooks.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -45,6 +46,7 @@ RemoteSwapchain::RemoteSwapchain(GameDevice& gd, fg::Device& engine, const fg::N
                                                    engineFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4);
         bridge_ = std::make_unique<fg::HostBridge>(engine_, *ctx_, *frames_);
         presenter_ = std::make_unique<fg::Presenter>(engine_, window, format_, info.imageColorSpace, presentMode, extent_);
+        presenter_->refreshFallback(windowRefreshPeriod(window));
 
         VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
         ext.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;

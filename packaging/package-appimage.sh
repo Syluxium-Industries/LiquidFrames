@@ -25,13 +25,23 @@ cp "$ROOT/data/liquidframes.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/"
 cp "$ROOT/data/liquidframes.png" "$APPDIR/liquidframes.png"
 ln -s liquidframes.png "$APPDIR/.DirIcon"
 cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/usr/share/doc/liquidframes/"
+cp -r "$ROOT/packaging/licenses" "$APPDIR/usr/share/doc/liquidframes/"
+
+W="${LIQUIDFRAMES_BUILD_ROOT:-$HOME/.cache/liquidframes-build}"
+FALLBACK="libxkbcommon-x11.so.0 libxcb-xkb.so.1 libxcb-res.so.0"
+mkdir -p "$APPDIR/usr/lib/fallback"
+COPY="for l in $FALLBACK; do f=\$(ls /usr/lib/*-linux-gnu/\$l /usr/lib/\$l 2>/dev/null | head -1); [ -n \"\$f\" ] && cp -L \"\$f\" '$APPDIR/usr/lib/fallback/'; done; true"
+if [ -x "$W/sb.sh" ]; then "$W/sb.sh" rw "$OUT" "$COPY"; else sh -c "$COPY"; fi
+for l in $FALLBACK; do
+    [ -f "$APPDIR/usr/lib/fallback/$l" ] || { echo "fallback library $l not found" >&2; exit 1; }
+done
+strip --strip-unneeded "$APPDIR/usr/lib/fallback/"*
 
 SQ="$OUT/appimage.squashfs"
 MKSQ=(-root-owned -noappend -comp zstd -Xcompression-level 19 -b 1M -quiet)
 if command -v mksquashfs >/dev/null; then
     mksquashfs "$APPDIR" "$SQ" "${MKSQ[@]}"
 else
-    W="${LIQUIDFRAMES_BUILD_ROOT:-$HOME/.cache/liquidframes-build}"
     [ -x "$W/sb.sh" ] || { echo "mksquashfs not found (install squashfs-tools)" >&2; exit 1; }
     "$W/sb.sh" rw "$OUT" "mksquashfs '$APPDIR' '$SQ' ${MKSQ[*]}"
 fi

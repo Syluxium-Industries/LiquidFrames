@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -39,6 +40,7 @@ struct Profile {
     int tearingTargetFps = 240;
 
     std::string frameGenGpu;
+    std::string frameGenGpuModel;
     std::string reportGpu;
     bool displayOnFrameGenGpu = false;
 
@@ -62,6 +64,16 @@ struct Config {
 
     Profile* findGame(std::string_view name);
 };
+
+struct GpuIdentity {
+    std::string uuid;
+    uint32_t vendorId = 0, deviceId = 0;
+    std::string name;
+};
+
+std::string gpuModel(const GpuIdentity& g);
+
+std::string resolveGpu(const std::string& uuid, const std::string& model, const std::vector<GpuIdentity>& present);
 
 std::filesystem::path defaultConfigPath();
 

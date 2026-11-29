@@ -23,10 +23,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -47,13 +49,37 @@ bool verbose() {
 }
 
 void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void keep(const char* line) {
+    static std::mutex lock;
+    static int kept = 0;
+    static FILE* file = nullptr;
+    if (!*line || *line == ' ' || (*line >= '0' && *line <= '9')) return;
+    std::lock_guard g(lock);
+    if (kept >= 400) return;
+    if (!file) {
+        std::error_code ec;
+        std::filesystem::create_directories(liquidframes::ipc::runtimeDir(), ec);
+        file = std::fopen((liquidframes::ipc::runtimeDir() / (std::to_string(getpid()) + ".log")).c_str(), "w");
+        if (!file) { kept = 400; return; }
+    }
+    char when[16] = "";
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+    localtime_r(&now, &tm);
+    std::strftime(when, sizeof when, "%H:%M:%S", &tm);
+    std::fprintf(file, "%s %s\n", when, line);
+    std::fflush(file);
+    ++kept;
+}
+
 void log(const char* fmt, ...) {
-    std::fprintf(stderr, "liquidframes: ");
+    char line[1024];
     va_list ap;
     va_start(ap, fmt);
-    std::vfprintf(stderr, fmt, ap);
+    std::vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    std::fputc('\n', stderr);
+    std::fprintf(stderr, "liquidframes: %s\n", line);
+    keep(line);
 }
 
 struct Session {
@@ -501,6 +527,32 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         if (profile.allowTearing) presentMode = profile.presentMode = liquidframes::PresentMode::Immediate;
         engineReady = g_session.engineReady;
     }
+    if (!profile.frameGenGpu.empty() && d->instance && d->instance->getProps2 && d->instance->gipa) {
+        auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+            d->instance->gipa(d->instance->instance, "vkEnumeratePhysicalDevices"));
+        uint32_t n = 0;
+        std::vector<VkPhysicalDevice> pds;
+        if (enumerate && enumerate(d->instance->instance, &n, nullptr) == VK_SUCCESS && n) {
+            pds.resize(n);
+            enumerate(d->instance->instance, &n, pds.data());
+            pds.resize(n);
+        }
+        std::vector<liquidframes::GpuIdentity> present;
+        for (auto pd : pds) {
+            VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+            d->instance->getProps2(pd, &p2);
+            if (p2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+            std::array<uint8_t, 16> u{};
+            std::memcpy(u.data(), id.deviceUUID, 16);
+            present.push_back({hex(u), p2.properties.vendorID, p2.properties.deviceID, p2.properties.deviceName});
+        }
+        const std::string now = liquidframes::resolveGpu(profile.frameGenGpu, profile.frameGenGpuModel, present);
+        if (now != profile.frameGenGpu) {
+            log("the frame generation GPU moved (%s); using it at its new place", profile.frameGenGpuModel.c_str());
+            profile.frameGenGpu = now;
+        }
+    }
     bool oldIsRemote = false;
     if (ci->oldSwapchain) {
         std::lock_guard g(g_lock);
@@ -595,9 +647,13 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
                                ? VK_PRESENT_STAGE_REQUEST_DEQUEUED_BIT_EXT
                                : VK_PRESENT_STAGE_QUEUE_OPERATIONS_END_BIT_EXT;
             pacing.relative = ptc.presentAtRelativeTimeSupported;
-            pacing.timing = (ptc.presentStageQueries & pacing.stage) != 0;
+            pacing.timing = (ptc.presentStageQueries & pacing.stage) != 0 &&
+                            pacing.stage != VK_PRESENT_STAGE_QUEUE_OPERATIONS_END_BIT_EXT;
         }
     }
+    if (wantFg)
+        if (auto window = liquidframes::layer::windowForSurface(ci->surface))
+            pacing.refreshFallback = liquidframes::layer::windowRefreshPeriod(*window);
     if (pacing.timing) info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT;
     if (wantFg) {
         const bool maybeDual = !profile.frameGenGpu.empty() && profile.frameGenGpu != hex(d->game->uuid);
@@ -715,6 +771,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
                 }
             }
             std::unique_ptr<liquidframes::layer::Generator> fgs;
+            if (!problem.empty()) log("%s", problem.c_str());
             if (dual) {
                 if (!pacing.tearing) { pacing.pacer.maxQueued = 4; pacing.pacer.targetWaiting = 1.5; pacing.pacer.batched = true; }
                 fgs = std::make_unique<liquidframes::layer::DualGpuSwapchain>(*d->game, *engine, *out, info, generated,
@@ -1132,6 +1189,21 @@ VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainStatusKHR(VkDevice device, VkSwapchai
     return d->getSwapchainStatus ? d->getSwapchainStatus(device, sc) : VK_SUCCESS;
 }
 
+int generatorWait(DeviceData* d, VkSwapchainKHR sc, uint64_t presentId, uint64_t timeoutNs) {
+    const auto start = std::chrono::steady_clock::now();
+    for (;;) {
+        {
+            std::lock_guard g(g_lock);
+            auto it = d->fg.find(sc);
+            if (it == d->fg.end() || !it->second || !it->second->answersPresentWait()) return -1;
+            if (it->second->presentAccepted(presentId)) return 1;
+        }
+        if (uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()) >= timeoutNs)
+            return 0;
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+    }
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL WaitForPresentKHR(VkDevice device, VkSwapchainKHR sc, uint64_t presentId, uint64_t timeout) {
     DeviceData* d = deviceFor(device);
     if (!d) return VK_ERROR_DEVICE_LOST;
@@ -1141,6 +1213,7 @@ VKAPI_ATTR VkResult VKAPI_CALL WaitForPresentKHR(VkDevice device, VkSwapchainKHR
         remote = remoteFor(d, sc);
     }
     if (remote) return remote->waitForPresent(presentId, timeout);
+    if (const int w = generatorWait(d, sc, presentId, timeout); w >= 0) return w ? VK_SUCCESS : VK_TIMEOUT;
     return d->waitForPresent ? d->waitForPresent(device, sc, presentId, timeout) : VK_SUCCESS;
 }
 
@@ -1158,6 +1231,7 @@ VKAPI_ATTR VkResult VKAPI_CALL WaitForPresent2KHR(VkDevice device, VkSwapchainKH
         remote = remoteFor(d, sc);
     }
     if (remote) return remote->waitForPresent(info->presentId, info->timeout);
+    if (const int w = generatorWait(d, sc, info->presentId, info->timeout); w >= 0) return w ? VK_SUCCESS : VK_TIMEOUT;
     auto next = nextDeviceFn<PFN_vkWaitForPresent2KHR>(d, device, "vkWaitForPresent2KHR");
     return next ? next(device, sc, info) : VK_SUCCESS;
 }

@@ -160,7 +160,15 @@ with your runtime. The runtime's own license notice is printed by
 `./LiquidFrames-*.AppImage --appimage-help`. The `.tar.gz` and `.run` downloads do not contain the
 runtime.
 
+## Fallback libraries (only in the .AppImage download)
+
+The `.AppImage` download carries copies of three small libraries, used only when the system does not
+have them: `libxkbcommon-x11` (libxkbcommon 1.5.0), `libxcb-xkb` and `libxcb-res` (libxcb 1.15). Both
+projects are under MIT-style licenses; their full copyright notices and license texts are in
+`usr/share/doc/liquidframes/licenses/` inside the AppImage and in `packaging/licenses/` in the source.
+
 ## System libraries (not included)
 
 LiquidFrames uses libraries that are part of the user's operating system and are not distributed with
-it: the C and C++ runtime libraries, the Vulkan loader and GPU drivers, libxcb and libxkbcommon.
+it: the C and C++ runtime libraries, the Vulkan loader and GPU drivers, libxcb and libxkbcommon (the
+`.AppImage` download has the fallback copies named above).

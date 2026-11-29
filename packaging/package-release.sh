@@ -5,7 +5,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B=$(realpath "${1:-$ROOT/build/pgo}")
 VERSION=$(grep -oP '^\s+VERSION \K[0-9]+\.[0-9]+\.[0-9]+' "$ROOT/CMakeLists.txt" | head -1)
-NAME="LiquidFrames-$VERSION-x86_64"
+ARCH=${LIQUIDFRAMES_ARCH:-$(uname -m)}
+NAME="LiquidFrames-$VERSION-$ARCH"
 OUT="$ROOT/build/release"
 STAGE="$OUT/$NAME"
 rm -rf "$STAGE" "$OUT/$NAME.tar.gz" "$OUT/$NAME.run"

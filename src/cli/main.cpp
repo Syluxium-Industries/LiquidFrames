@@ -25,7 +25,7 @@ namespace {
 
 int usage() {
     std::puts(
-        "liquidframes-cli " LIQUIDFRAMES_VERSION "\n"
+        "liquidframes-cli " LIQUIDFRAMES_VERSION " " LIQUIDFRAMES_EDITION " (" LIQUIDFRAMES_LABEL ")\n"
         "\n"
         "Usage:\n"
         "  liquidframes-cli gpus                     List GPUs and what they support\n"

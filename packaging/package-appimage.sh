@@ -5,10 +5,11 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B=$(realpath "${1:-$ROOT/build/pgo}")
 VERSION=$(grep -oP '^\s+VERSION \K[0-9]+\.[0-9]+\.[0-9]+' "$ROOT/CMakeLists.txt" | head -1)
-RUNTIME=${APPIMAGE_RUNTIME:-$ROOT/build/tools/runtime-x86_64}
+ARCH=${LIQUIDFRAMES_ARCH:-$(uname -m)}
+RUNTIME=${APPIMAGE_RUNTIME:-$ROOT/build/tools/runtime-$ARCH}
 OUT="$ROOT/build/release"
 APPDIR="$OUT/AppDir"
-IMAGE="$OUT/LiquidFrames-$VERSION-x86_64.AppImage"
+IMAGE="$OUT/LiquidFrames-$VERSION-$ARCH.AppImage"
 [ -f "$RUNTIME" ] || { echo "AppImage runtime not found: $RUNTIME" >&2; exit 1; }
 
 rm -rf "$APPDIR" "$IMAGE" "$OUT/appimage.squashfs"

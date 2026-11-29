@@ -469,6 +469,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceC
     d.game->physical = pd;
     d.game->setLoaderData = setLoaderData;
     d.game->interop = interop;
+    d.game->shareFd = interop && inj.shareFd;
     d.game->hostImport = interop && inj.hostImport;
     d.game->presentTiming = interop && inj.presentTiming;
     d.game->load(gdpa);
@@ -748,8 +749,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
             const std::string gpu = hex(d->game->uuid);
             const std::string want = profile.frameGenGpu.empty() ? gpu : profile.frameGenGpu;
             const bool formatOk = liquidframes::layer::dualFrameFormat(info.imageFormat) != VK_FORMAT_UNDEFINED;
-            bool dual = want != gpu;
-            if (dual && !d->game->hostImport) {
+            const bool bridge = want == gpu && (!d->game->shareFd || std::getenv("LIQUIDFRAMES_BRIDGE") != nullptr);
+            bool dual = want != gpu || bridge;
+            if (dual && !bridge && !d->game->hostImport) {
                 problem = "dual-GPU needs host memory import on the game's GPU; using the game's GPU";
                 dual = false;
             } else if (dual && !formatOk) {
@@ -776,11 +778,21 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
                 if (!pacing.tearing) { pacing.pacer.maxQueued = 4; pacing.pacer.targetWaiting = 1.5; pacing.pacer.batched = true; }
                 fgs = std::make_unique<liquidframes::layer::DualGpuSwapchain>(*d->game, *engine, *out, info, generated,
                                                                         float(profile.flowScale), pacing);
-                log("dual-GPU: game on this GPU, frame generation on %s", engine->name().c_str());
+                if (bridge) log("frames go through system memory (%s)", d->game->shareFd ? "LIQUIDFRAMES_BRIDGE" : "this driver can't share images between devices");
+                else log("dual-GPU: game on this GPU, frame generation on %s", engine->name().c_str());
             } else {
                 engine = engineFor(gpu, profile.performanceMode);
-                fgs = std::make_unique<liquidframes::layer::FgSwapchain>(*d->game, *engine, *out, info, generated,
-                                                                   float(profile.flowScale), pacing);
+                try {
+                    fgs = std::make_unique<liquidframes::layer::FgSwapchain>(*d->game, *engine, *out, info, generated,
+                                                                       float(profile.flowScale), pacing);
+                } catch (const std::exception& e) {
+                    if (!formatOk) throw;
+                    log("this driver can't share frames between devices (%s); frames go through system memory", e.what());
+                    engine = engineFor(gpu, profile.performanceMode, true);
+                    if (!pacing.tearing) { pacing.pacer.maxQueued = 4; pacing.pacer.targetWaiting = 1.5; pacing.pacer.batched = true; }
+                    fgs = std::make_unique<liquidframes::layer::DualGpuSwapchain>(*d->game, *engine, *out, info, generated,
+                                                                            float(profile.flowScale), pacing);
+                }
 
             }
             log("pacing: %s%s, present timing %s%s", profile.adaptive ? "adaptive (fills the refresh rate)" : "fixed",

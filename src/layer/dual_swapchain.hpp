@@ -90,6 +90,9 @@ private:
     std::unique_ptr<fg::HostBridge> bridge_;
     VkBuffer buffer_ = VK_NULL_HANDLE;
     VkDeviceMemory memory_ = VK_NULL_HANDLE;
+    bool copy_ = false;
+    uint8_t* map_ = nullptr;
+    uint64_t second_ = 1000000000ull;
 
     uint32_t poolFamily_ = UINT32_MAX;
     VkCommandPool pool_ = VK_NULL_HANDLE;

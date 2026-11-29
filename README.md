@@ -1,4 +1,20 @@
-# LiquidFrames
+# LiquidFrames for ARM (highly experimental)
+
+> **Highly experimental.** This branch is the ARM Linux (aarch64) line of LiquidFrames, version 0.1.0.
+> It is for testers only and may not work on your device at all. What to expect:
+>
+> - **Speed depends entirely on the GPU.** On a Raspberry Pi 4 the engine needs over a second per frame, so
+>   frame generation there is a correctness test, not something to play with. Faster ARM GPUs have not been
+>   tested yet.
+> - **Native ARM Vulkan programs only.** x86 games running through an emulator such as FEX or Box64 load
+>   x86 Vulkan layers, so they usually can't load this build. Setups that pass Vulkan straight to the native
+>   driver may work; this is untested.
+> - Tested so far: correct output on the Raspberry Pi 4 (V3DV) and in an emulated arm64 system. No real game
+>   has been run.
+> - Drivers that can't share memory between devices (such as V3DV) use plain copies, which are slower.
+>
+> The x86_64 version is on the `main` branch. Reports from ARM devices are very welcome: please include
+> the output of `liquidframes-cli report`.
 
 **Smoother Linux games: frame generation, adaptive pacing and upscaling, on one GPU or two.**
 
@@ -37,7 +53,7 @@ is its own: nothing else to buy or install.
 
 ## Requirements
 
-- 64-bit Linux, glibc 2.36 or newer for the release build.
+- 64-bit Linux on aarch64 (this branch), glibc 2.36 or newer for the release build.
 - A Vulkan 1.2 driver or newer: Mesa RADV/ANV or NVIDIA. Aimed at AMD Vega and NVIDIA GTX 600 (Kepler) and newer, testers wanted; older cards may work.
 - Dual-GPU: `VK_EXT_external_memory_host` on both GPUs (RADV, ANV and NVIDIA have it).
 
@@ -45,7 +61,8 @@ is its own: nothing else to buy or install.
 
 Needs a C++20 compiler, CMake ≥ 3.22, Ninja, libxcb (+ xcb-res, xcb-xkb), libxkbcommon (+ x11), `glslc`
 and the Vulkan loader. Vulkan headers, toml11 and the Syluxium Motion engine are downloaded if missing
-(or point `LIQUIDFRAMES_ENGINE_DIR` at a local engine checkout).
+(or point `LIQUIDFRAMES_ENGINE_DIR` at a local engine checkout). This branch builds the engine's
+`arm-experimental` branch.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -57,14 +74,14 @@ build/bin/liquidframes
 
 `packaging/package-release.sh <build-dir>` makes, in `build/release/`:
 
-- `LiquidFrames-<version>-x86_64.tar.gz`: unpack and run `./install.sh` (per user, no root) or
+- `LiquidFrames-<version>-<arch>.tar.gz`: unpack and run `./install.sh` (per user, no root) or
   `sudo ./install.sh --system`; `uninstall.sh [--purge]` removes it.
-- `LiquidFrames-<version>-x86_64.run`: one file; run it and the app starts (it unpacks itself once into
+- `LiquidFrames-<version>-<arch>.run`: one file; run it and the app starts (it unpacks itself once into
   `~/.cache/liquidframes`). `LiquidFrames.run --install` installs it permanently, `cli ...` runs the
   command-line tool.
-- `LiquidFrames-<version>-x86_64.AppImage` (`packaging/package-appimage.sh <build-dir>`): the usual
+- `LiquidFrames-<version>-<arch>.AppImage` (`packaging/package-appimage.sh <build-dir>`): the usual
   single-file AppImage, mounted with FUSE (`APPIMAGE_EXTRACT_AND_RUN=1` without it); `cli ...` runs the
-  command-line tool. Needs the AppImage type 2 runtime in build/tools/runtime-x86_64.
+  command-line tool. Needs the AppImage type 2 runtime in build/tools/runtime-<arch>.
 
 ## Layout
 

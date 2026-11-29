@@ -412,7 +412,7 @@ void App::header() {
         if (pillTab(tabs[i], page_ == i)) page_ = i;
         x = ImGui::GetItemRectMax().x + 6 * s;
     }
-    const char* ver = "v" LIQUIDFRAMES_VERSION;
+    const char* ver = "v" LIQUIDFRAMES_VERSION " " LIQUIDFRAMES_EDITION " (" LIQUIDFRAMES_LABEL ")";
     ImGui::PushFont(fonts().bold, std::round(12.5f * s));
     const float tagW = ImGui::CalcTextSize("Syluxium Motion").x + 22 * s;
     ImGui::PopFont();
@@ -1064,7 +1064,9 @@ void App::settingsPage() {
     endCard();
 
     beginCard("##about", "About");
-    textBold("LiquidFrames " LIQUIDFRAMES_VERSION);
+    textBold("LiquidFrames " LIQUIDFRAMES_VERSION " for " LIQUIDFRAMES_EDITION " (" LIQUIDFRAMES_LABEL ")");
+    hint("This build is highly experimental: frame generation may be very slow or fail on many ARM GPUs, and x86 games "
+         "running through an emulator usually can't load it. Please report what you find on GitHub.");
     hint("Copyright (c) 2026 Syluxium Industries. Free software under the GNU AGPL-3.0-or-later.");
     hint("Frame generation: Syluxium Motion, our own engine (open source, MIT License).");
     hint("Components under the MIT License: Syluxium Motion, AMD FidelityFX Super Resolution 1, Dear ImGui, toml11, Vulkan-Headers. "

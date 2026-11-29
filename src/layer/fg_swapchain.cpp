@@ -102,10 +102,15 @@ void injectDeviceRequirements(VkPhysicalDevice pd, const VkDeviceCreateInfo* ori
         need.push_back(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME);
         need.push_back(VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME);
     }
-    if (p.apiVersion < VK_API_VERSION_1_2 || have.count(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME))
+    const bool shareFd = std::all_of(need.begin(), need.end(), [&](const char* e) { return have.count(e) != 0; });
+    if (!shareFd) {
+        if (!have.count(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) return;
+        need.clear();
+    }
+    if (p.apiVersion < VK_API_VERSION_1_2 || have.count(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME)) {
+        if (!have.count(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME)) return;
         need.push_back(VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME);
-    for (auto e : need)
-        if (!have.count(e)) return;
+    }
 
     VkPhysicalDeviceTimelineSemaphoreFeatures tl{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &tl};
@@ -180,6 +185,7 @@ void injectDeviceRequirements(VkPhysicalDevice pd, const VkDeviceCreateInfo* ori
         }
     }
     out.interop = true;
+    out.shareFd = shareFd;
 }
 
 FgSwapchain::FgSwapchain(GameDevice& gd, fg::Device& engine, VkSwapchainKHR swapchain,

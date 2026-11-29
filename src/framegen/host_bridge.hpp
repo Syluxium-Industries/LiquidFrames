@@ -13,7 +13,7 @@ namespace liquidframes::fg {
 
 class HostFrames {
 public:
-    HostFrames(VkExtent2D extent, uint32_t generated, size_t alignment, size_t bytesPerPixel = 4);
+    HostFrames(VkExtent2D extent, uint32_t generated, size_t alignment, size_t bytesPerPixel = 4, bool copies = false);
     ~HostFrames();
     HostFrames(const HostFrames&) = delete;
     HostFrames& operator=(const HostFrames&) = delete;
@@ -25,8 +25,10 @@ public:
     size_t inputOffset(int i) const { return size_t(i) * stride_; }
     size_t outputOffset(uint32_t i) const { return (2 + size_t(i)) * stride_; }
     VkExtent2D extent() const { return extent_; }
+    bool copies() const { return copies_; }
 
 private:
+    bool copies_ = false;
     void* base_ = nullptr;
     size_t frame_ = 0, stride_ = 0, total_ = 0;
     VkExtent2D extent_{};
@@ -44,6 +46,7 @@ public:
     bool waitDownloaded(uint64_t k, uint32_t i, uint64_t timeoutNs);
     bool waitUploaded(uint64_t k, uint64_t timeoutNs);
     void signalConsumed(uint64_t k);
+    uint8_t* mapped() const { return static_cast<uint8_t*>(map_); }
 
 private:
     void cleanup();
@@ -57,6 +60,7 @@ private:
     const HostFrames& frames_;
     VkBuffer buffer_ = VK_NULL_HANDLE;
     VkDeviceMemory memory_ = VK_NULL_HANDLE;
+    void* map_ = nullptr;
     VkSemaphore done_ = VK_NULL_HANDLE;
     VkCommandPool pool_ = VK_NULL_HANDLE;
     static constexpr size_t kRing = 32;

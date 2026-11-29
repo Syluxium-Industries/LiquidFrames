@@ -3,9 +3,9 @@
 
 include(FetchContent)
 
-find_package(VulkanHeaders CONFIG QUIET)
+find_package(VulkanHeaders 1.4.335 CONFIG QUIET)
 if(NOT TARGET Vulkan::Headers)
-    message(STATUS "Vulkan headers not installed, fetching Vulkan-Headers v1.4.363")
+    message(STATUS "Vulkan headers 1.4.335 or newer not installed, fetching Vulkan-Headers v1.4.363")
     FetchContent_Declare(VulkanHeaders
         GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
         GIT_TAG v1.4.363

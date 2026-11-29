@@ -84,7 +84,7 @@ std::string GpuInfo::uuidString() const {
 }
 
 bool GpuInfo::canRunFrameGen() const {
-    return externalMemoryFd && externalSemaphoreFd && type != GpuType::Cpu;
+    return type != GpuType::Cpu;
 }
 
 bool GpuInfo::canShareAcrossGpus() const { return hostMemoryImport && type != GpuType::Cpu; }

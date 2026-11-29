@@ -70,7 +70,7 @@ std::string buildReport() {
     o << "Contains: versions, graphics cards and drivers, LiquidFrames settings, and its recent messages. "
          "No user name, no files, no game data.\n\n";
     o << "[LiquidFrames]\n";
-    o << "version: " << LIQUIDFRAMES_VERSION << "\n";
+    o << "version: " << LIQUIDFRAMES_VERSION << " " << LIQUIDFRAMES_EDITION << " (" << LIQUIDFRAMES_LABEL << ")\n";
     o << "made: " << when << "\n";
     const auto layer = layerStatus();
     o << "layer: " << (layer.installed ? (layer.pointsToThisBuild ? "installed" : "installed from another copy")

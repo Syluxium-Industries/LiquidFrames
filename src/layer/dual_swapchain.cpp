@@ -56,9 +56,10 @@ DualGpuSwapchain::DualGpuSwapchain(GameDevice& gd, fg::Device& engine, VkSwapcha
     : gd_(gd), swapchain_(swapchain), extent_(info.imageExtent), format_(info.imageFormat), generated_(generated),
       pacing_(pacing), pacer_([&] { PacerConfig c = pacing.pacer; c.maxGenerated = generated; return c; }()) {
     timing_ = std::make_unique<PresentTiming>(gd_, swapchain_, pacing_, pacer_);
+    if (const char* p = std::getenv("SYLUXIUM_MOTION_PATIENCE")) second_ *= uint64_t(std::clamp(std::atoi(p), 1, 600));
+    copy_ = !gd_.hostImport || !gd_.vkGetMemoryHostPointerPropertiesEXT || !engine.hostImport() ||
+            std::getenv("LIQUIDFRAMES_COPY") != nullptr;
     if (std::getenv("LIQUIDFRAMES_SYNC")) sync_ = true;
-    if (!gd_.hostImport || !gd_.vkGetMemoryHostPointerPropertiesEXT)
-        throw std::runtime_error("the game's GPU can't import host memory (VK_EXT_external_memory_host)");
     if (const char* d = std::getenv("LIQUIDFRAMES_DUMP"); d && *d) {
         const char* f = std::getenv("LIQUIDFRAMES_DUMP_FRAME");
         dumpFrame_ = f ? std::strtoull(f, nullptr, 10) : 120;
@@ -76,9 +77,33 @@ DualGpuSwapchain::DualGpuSwapchain(GameDevice& gd, fg::Device& engine, VkSwapcha
                                                                         .exportable = false,
                                                                         .frameFormat = engineFormat});
         frames_ = std::make_unique<fg::HostFrames>(extent_, generated_, 65536,
-                                                   engineFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4);
+                                                   engineFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4, copy_);
         bridge_ = std::make_unique<fg::HostBridge>(engine, *ctx_, *frames_);
 
+        if (copy_) {
+            VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bci.size = frames_->totalBytes();
+            bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            check(gd_.vkCreateBuffer(gd_.device, &bci, nullptr, &buffer_), "frame buffer");
+            VkMemoryRequirements mr;
+            gd_.vkGetBufferMemoryRequirements(gd_.device, buffer_, &mr);
+            VkPhysicalDeviceMemoryProperties mp{};
+            gd_.getMemoryProperties(gd_.physical, &mp);
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            mai.allocationSize = mr.size;
+            mai.memoryTypeIndex = UINT32_MAX;
+            const VkMemoryPropertyFlags plain = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            for (VkMemoryPropertyFlags want : {VkMemoryPropertyFlags(plain | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), plain})
+                for (uint32_t i = 0; i < mp.memoryTypeCount && mai.memoryTypeIndex == UINT32_MAX; ++i)
+                    if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want)
+                        mai.memoryTypeIndex = i;
+            if (mai.memoryTypeIndex == UINT32_MAX) throw std::runtime_error("the game's GPU has no memory the CPU can read");
+            check(gd_.vkAllocateMemory(gd_.device, &mai, nullptr, &memory_), "frame memory");
+            check(gd_.vkBindBufferMemory(gd_.device, buffer_, memory_, 0), "bind frame memory");
+            void* m = nullptr;
+            check(gd_.vkMapMemory(gd_.device, memory_, 0, VK_WHOLE_SIZE, 0, &m), "map frame memory");
+            map_ = static_cast<uint8_t*>(m);
+        } else {
         VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
         ext.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &ext};
@@ -108,6 +133,7 @@ DualGpuSwapchain::DualGpuSwapchain(GameDevice& gd, fg::Device& engine, VkSwapcha
             if (bits & (1u << i)) mai.memoryTypeIndex = i;
         check(gd_.vkAllocateMemory(gd_.device, &mai, nullptr, &memory_), "import shared frames");
         check(gd_.vkBindBufferMemory(gd_.device, buffer_, memory_, 0), "bind shared frames");
+        }
 
         uint32_t n = 0;
         gd_.vkGetSwapchainImagesKHR(gd_.device, swapchain_, &n, nullptr);
@@ -152,6 +178,8 @@ void DualGpuSwapchain::cleanup() {
     if (pool_) gd_.vkDestroyCommandPool(d, pool_, nullptr);
     pool_ = VK_NULL_HANDLE;
     if (buffer_) gd_.vkDestroyBuffer(d, buffer_, nullptr);
+    if (map_) gd_.vkUnmapMemory(d, memory_);
+    map_ = nullptr;
     if (memory_) gd_.vkFreeMemory(d, memory_, nullptr);
     buffer_ = VK_NULL_HANDLE;
     memory_ = VK_NULL_HANDLE;
@@ -205,7 +233,7 @@ void DualGpuSwapchain::ensurePool(uint32_t family) {
 void DualGpuSwapchain::waitOutputs(Slot& s) {
     for (uint32_t i = 0; i < generated_; ++i)
         if (s.outPending[i]) {
-            gd_.vkWaitForFences(gd_.device, 1, &s.outDone[i], VK_TRUE, kSecond);
+            gd_.vkWaitForFences(gd_.device, 1, &s.outDone[i], VK_TRUE, second_);
             gd_.vkResetFences(gd_.device, 1, &s.outDone[i]);
             s.outPending[i] = false;
         }
@@ -257,8 +285,12 @@ void DualGpuSwapchain::workerLoop() {
         }
         if (failed_) continue;
         try {
-            gd_.vkWaitForFences(gd_.device, 1, &job.inDone, VK_TRUE, kSecond);
-            for (auto f : job.prevOut) gd_.vkWaitForFences(gd_.device, 1, &f, VK_TRUE, kSecond);
+            gd_.vkWaitForFences(gd_.device, 1, &job.inDone, VK_TRUE, second_);
+            for (auto f : job.prevOut) gd_.vkWaitForFences(gd_.device, 1, &f, VK_TRUE, second_);
+            if (copy_) {
+                const size_t at = frames_->inputOffset(int(job.k % 2));
+                std::memcpy(bridge_->mapped() + at, map_ + at, frames_->frameBytes());
+            }
             bridge_->signalConsumed(job.k);
             bridge_->upload(job.k);
             if (job.adaptive || job.plan.count != generated_) ctx_->submit(job.k, job.plan.count, job.plan.times.data());
@@ -285,7 +317,11 @@ VkResult DualGpuSwapchain::showPending(VkQueue queue, PFN_vkQueuePresentKHR next
         std::fprintf(stderr, "liquidframes: dual: planned %llu, not downloaded in time %llu, no free image %llu\n",
                      (unsigned long long)planned, (unsigned long long)late, (unsigned long long)noImage);
     for (uint32_t i = 0; i < s.plan.count; ++i) {
-        if (!bridge_->waitDownloaded(k, i, kSecond / 4)) { ++late; continue; }
+        if (!bridge_->waitDownloaded(k, i, second_ / 4)) { ++late; continue; }
+        if (copy_) {
+            const size_t at = frames_->outputOffset(i);
+            std::memcpy(map_ + at, bridge_->mapped() + at, frames_->frameBytes());
+        }
         uint32_t idx = 0;
         const VkResult acq = gd_.vkAcquireNextImageKHR(gd_.device, swapchain_, kSecond / 10, s.acquired[i],
                                                        VK_NULL_HANDLE, &idx);
@@ -376,7 +412,7 @@ VkResult DualGpuSwapchain::present(VkQueue queue, uint32_t family, const VkPrese
     const uint64_t k = frame_;
     Slot& s = slots_[k % slots_.size()];
     const uint32_t imageIndex = info->pImageIndices[0];
-    if (k >= 2) bridge_->waitUploaded(k - 2, kSecond);
+    if (k >= 2) bridge_->waitUploaded(k - 2, second_);
     if (s.used) waitOutputs(s);
     {
         VkCommandBuffer cb = s.copyIn;
@@ -468,7 +504,7 @@ void DualGpuSwapchain::dump(uint64_t k) {
         FILE* f = std::fopen((dir + "/" + name + ".ppm").c_str(), "wb");
         if (!f) return;
         std::fprintf(f, "P6\n%u %u\n255\n", extent_.width, extent_.height);
-        const auto* px = static_cast<const uint8_t*>(frames_->base()) + offset;
+        const auto* px = (copy_ ? map_ : static_cast<const uint8_t*>(frames_->base())) + offset;
         const bool ten = format_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || format_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
         const bool swap10 = format_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
         for (size_t i = 0; i + 4 <= frames_->frameBytes() && frames_->frameBytes() == size_t(extent_.width) * extent_.height * 4; i += 4) {

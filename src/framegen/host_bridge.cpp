@@ -12,7 +12,8 @@
 
 namespace liquidframes::fg {
 
-HostFrames::HostFrames(VkExtent2D extent, uint32_t generated, size_t alignment, size_t bytesPerPixel) : extent_(extent) {
+HostFrames::HostFrames(VkExtent2D extent, uint32_t generated, size_t alignment, size_t bytesPerPixel, bool copies)
+    : extent_(extent), copies_(copies) {
     const size_t page = size_t(sysconf(_SC_PAGESIZE));
     alignment = std::max({alignment, page, size_t(256)});
     frame_ = size_t(extent.width) * extent.height * bytesPerPixel;
@@ -28,13 +29,27 @@ HostFrames::~HostFrames() { std::free(base_); }
 HostBridge::HostBridge(Device& dev, Context& ctx, const HostFrames& frames) : dev_(dev), ctx_(ctx), frames_(frames) {
     const auto& vk = dev_.vk();
     const VkDevice d = dev_.handle();
-    if (!dev_.hostImport() || !vk.vkGetMemoryHostPointerPropertiesEXT)
+    if (!frames_.copies() && (!dev_.hostImport() || !vk.vkGetMemoryHostPointerPropertiesEXT))
         throw std::runtime_error(dev_.name() + " can't import host memory");
     const size_t bpp = ctx_.frameFormat() == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4;
     if (frames_.frameBytes() != size_t(frames_.extent().width) * frames_.extent().height * bpp)
         throw std::runtime_error("shared frame size doesn't match the frame format");
 
     try {
+        if (frames_.copies()) {
+            VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bci.size = frames_.totalBytes();
+            bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            check(vk.vkCreateBuffer(d, &bci, nullptr, &buffer_), "frame buffer");
+            VkMemoryRequirements mr;
+            vk.vkGetBufferMemoryRequirements(d, buffer_, &mr);
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            mai.allocationSize = mr.size;
+            mai.memoryTypeIndex = dev_.memoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            check(vk.vkAllocateMemory(d, &mai, nullptr, &memory_), "frame memory");
+            check(vk.vkBindBufferMemory(d, buffer_, memory_, 0), "bind frame memory");
+            check(vk.vkMapMemory(d, memory_, 0, VK_WHOLE_SIZE, 0, &map_), "map frame memory");
+        } else {
         VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
         ext.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &ext};
@@ -64,6 +79,7 @@ HostBridge::HostBridge(Device& dev, Context& ctx, const HostFrames& frames) : de
         mai.memoryTypeIndex = type;
         check(vk.vkAllocateMemory(d, &mai, nullptr, &memory_), "import host memory");
         check(vk.vkBindBufferMemory(d, buffer_, memory_, 0), "bind host memory");
+        }
 
         VkSemaphoreTypeCreateInfo tl{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
         tl.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
@@ -98,6 +114,7 @@ void HostBridge::cleanup() {
     if (pool_) { vk.vkDestroyCommandPool(d, pool_, nullptr); pool_ = VK_NULL_HANDLE; }
     if (done_) { vk.vkDestroySemaphore(d, done_, nullptr); done_ = VK_NULL_HANDLE; }
     if (buffer_) { vk.vkDestroyBuffer(d, buffer_, nullptr); buffer_ = VK_NULL_HANDLE; }
+    if (map_) { vk.vkUnmapMemory(d, memory_); map_ = nullptr; }
     if (memory_) { vk.vkFreeMemory(d, memory_, nullptr); memory_ = VK_NULL_HANDLE; }
 }
 

@@ -85,6 +85,7 @@ struct GameDevice {
     PFN_vkSetDeviceLoaderData setLoaderData = nullptr;
     std::array<uint8_t, 16> uuid{};
     bool interop = false;
+    bool shareFd = false;
 #define LIQUIDFRAMES_GAME_DECLARE(name) PFN_##name name = nullptr;
     LIQUIDFRAMES_GAME_DEVICE_FNS(LIQUIDFRAMES_GAME_DECLARE)
 #undef LIQUIDFRAMES_GAME_DECLARE
@@ -259,6 +260,7 @@ struct DeviceCreateInjection {
     VkPhysicalDevicePresentId2FeaturesKHR presentId2Features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR};
     VkDeviceCreateInfo info{};
     bool interop = false;
+    bool shareFd = false;
     bool hostImport = false;
     bool presentTiming = false;
 };

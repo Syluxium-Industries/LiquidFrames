@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LiquidFrames
-    VERSION 0.1.6
+    VERSION 0.1.0
     DESCRIPTION "Frame generation and scaling for Linux, with multi-vendor and dual-GPU support"
     LANGUAGES CXX)
 
@@ -21,6 +21,9 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
+set(LIQUIDFRAMES_EDITION "ARM" CACHE STRING "Edition shown next to the version")
+set(LIQUIDFRAMES_LABEL "highly experimental" CACHE STRING "Release label shown next to the version")
+
 option(LIQUIDFRAMES_BUILD_GUI "Build the app (Dear ImGui)" ON)
 
 option(LIQUIDFRAMES_PORTABLE "Static libstdc++/libgcc so binaries only need glibc" OFF)
@@ -29,7 +32,11 @@ set(LIQUIDFRAMES_PGO_DIR "${CMAKE_BINARY_DIR}/pgo-data" CACHE PATH "Where PGO pr
 set_property(CACHE LIQUIDFRAMES_PGO PROPERTY STRINGS OFF GENERATE USE)
 
 if(LIQUIDFRAMES_PORTABLE)
-    add_compile_options(-march=x86-64 -mtune=generic)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        add_compile_options(-march=x86-64 -mtune=generic)
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+        add_compile_options(-march=armv8-a -mtune=generic)
+    endif()
     add_link_options(-static-libstdc++ -static-libgcc)
 endif()
 if(LIQUIDFRAMES_PGO STREQUAL "GENERATE")
@@ -54,7 +61,7 @@ if(EXISTS "${LIQUIDFRAMES_ENGINE_DIR}/CMakeLists.txt")
 else()
     FetchContent_Declare(SyluxiumMotion
         GIT_REPOSITORY https://github.com/Syluxium-Industries/Syluxium-motion.git
-        GIT_TAG main
+        GIT_TAG arm-experimental
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(SyluxiumMotion)
 endif()

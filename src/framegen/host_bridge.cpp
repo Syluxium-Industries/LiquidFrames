@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <stdexcept>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <utility>
 
@@ -19,6 +20,7 @@ HostFrames::HostFrames(VkExtent2D extent, uint32_t generated, size_t alignment, 
     total_ = stride_ * (2 + generated);
     base_ = std::aligned_alloc(alignment, total_);
     if (!base_) throw std::runtime_error("out of memory for dual-GPU frames");
+    madvise(base_, total_, MADV_DONTFORK);
 }
 
 HostFrames::~HostFrames() { std::free(base_); }

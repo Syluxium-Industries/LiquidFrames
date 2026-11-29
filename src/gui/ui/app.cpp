@@ -988,7 +988,7 @@ void App::gpusPage() {
     beginCard("##dualhow", "How dual-GPU frame generation works");
     hint("The game renders on your main GPU. Each finished frame is copied into system RAM that both GPUs can read; the "
          "second GPU generates the in-between frames and sends them back for display. The main GPU only does the "
-         "copies, so it keeps its power for the game. Any mix of AMD, NVIDIA and Intel GPUs should work (tested so far: AMD). If your monitor is "
+         "copies, so it keeps its power for the game. Any mix of AMD, NVIDIA and Intel GPUs should work (tested so far: AMD and NVIDIA). If your monitor is "
          "plugged into the second GPU, tick \"My monitor is connected to the frame generation GPU\" in the profile and "
          "that GPU shows the frames itself. Dual-GPU adds about one frame of latency.");
     endCard();

@@ -9,9 +9,9 @@ add_library(liquidframes-imgui STATIC
     ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_widgets.cpp
     ${IMGUI_DIR}/backends/imgui_impl_vulkan.cpp)
 target_include_directories(liquidframes-imgui SYSTEM PUBLIC ${IMGUI_DIR})
-target_compile_definitions(liquidframes-imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+target_compile_definitions(liquidframes-imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS VK_NO_PROTOTYPES)
 target_compile_options(liquidframes-imgui PRIVATE -w)
-target_link_libraries(liquidframes-imgui PUBLIC Vulkan::Headers ${LIQUIDFRAMES_VULKAN_LOADER})
+target_link_libraries(liquidframes-imgui PUBLIC Vulkan::Headers)
 
 add_executable(liquidframes
     main.cpp

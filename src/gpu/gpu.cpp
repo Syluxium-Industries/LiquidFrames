@@ -3,7 +3,7 @@
 
 #include "gpu/gpu.hpp"
 
-#include <vulkan/vulkan.h>
+#include "gpu/vulkan_loader.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -90,6 +90,7 @@ bool GpuInfo::canRunFrameGen() const {
 bool GpuInfo::canShareAcrossGpus() const { return hostMemoryImport && type != GpuType::Cpu; }
 
 std::vector<GpuInfo> enumerateGpus(std::string* error) {
+    if (!loadVulkan(error)) return {};
     setenv("DISABLE_LIQUIDFRAMES", "1", 1);
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};

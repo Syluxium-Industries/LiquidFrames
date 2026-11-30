@@ -9,8 +9,9 @@
 #include "backends/imgui_impl_vulkan.h"
 #include "imgui.h"
 
+#include "gpu/vulkan_loader.hpp"
+
 #include <xcb/xcb.h>
-#include <vulkan/vulkan.h>
 
 #include <algorithm>
 #include <cstring>
@@ -28,6 +29,7 @@ void checkFn(VkResult r) {
     if (r < 0) throw std::runtime_error("Vulkan error " + std::to_string(int(r)) + " while drawing the window");
 }
 constexpr VkFormat kOffscreenFormat = VK_FORMAT_B8G8R8A8_UNORM;
+PFN_vkCreateXcbSurfaceKHR vkCreateXcbSurfaceKHR = nullptr;
 
 struct WindowGpu {
     VkPhysicalDevice physical = VK_NULL_HANDLE;
@@ -203,6 +205,11 @@ Renderer::Renderer(Window* window, int width, int height) : d_(std::make_unique<
     d_->offW = width;
     d_->offH = height;
 
+    std::string loadError;
+    if (!loadVulkan(&loadError)) throw std::runtime_error(loadError);
+    vkCreateXcbSurfaceKHR = reinterpret_cast<PFN_vkCreateXcbSurfaceKHR>(vulkanSymbol("vkCreateXcbSurfaceKHR"));
+    if (window && !vkCreateXcbSurfaceKHR) throw std::runtime_error("the installed Vulkan loader can't show X11 windows");
+
     std::vector<const char*> exts;
     if (window) {
         exts.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
@@ -216,6 +223,14 @@ Renderer::Renderer(Window* window, int width, int height) : d_(std::make_unique<
     ici.enabledExtensionCount = uint32_t(exts.size());
     ici.ppEnabledExtensionNames = exts.data();
     check(vkCreateInstance(&ici, nullptr, &d_->instance), "Vulkan instance for the window");
+    if (!ImGui_ImplVulkan_LoadFunctions(
+            VK_API_VERSION_1_1,
+            [](const char* name, void* instance) {
+                if (void* symbol = vulkanSymbol(name)) return reinterpret_cast<PFN_vkVoidFunction>(symbol);
+                return vkGetInstanceProcAddr(static_cast<VkInstance>(instance), name);
+            },
+            d_->instance))
+        throw std::runtime_error("the Vulkan driver lacks functions the window needs");
 
     if (window) {
         VkXcbSurfaceCreateInfoKHR sci{VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR};

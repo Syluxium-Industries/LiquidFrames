@@ -13,8 +13,6 @@ if(NOT TARGET Vulkan::Headers)
     FetchContent_MakeAvailable(VulkanHeaders)
 endif()
 
-find_library(LIQUIDFRAMES_VULKAN_LOADER NAMES vulkan libvulkan.so.1 REQUIRED)
-
 FetchContent_Declare(toml11
     GIT_REPOSITORY https://github.com/ToruNiina/toml11.git
     GIT_TAG v4.4.0

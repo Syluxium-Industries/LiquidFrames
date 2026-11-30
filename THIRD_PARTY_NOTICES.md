@@ -162,8 +162,8 @@ runtime.
 
 ## Fallback libraries (only in the .AppImage download)
 
-The `.AppImage` download carries copies of three small libraries, used only when the system does not
-have them: `libxkbcommon-x11` (libxkbcommon 1.5.0), `libxcb-xkb` and `libxcb-res` (libxcb 1.15). Both
+The `.AppImage` download carries copies of four small libraries, used only when the system does not
+have them: `libxkbcommon-x11` (libxkbcommon 1.5.0), `libxcb-xkb`, `libxcb-res` and `libxcb-shape` (libxcb 1.15). Both
 projects are under MIT-style licenses; their full copyright notices and license texts are in
 `usr/share/doc/liquidframes/licenses/` inside the AppImage and in `packaging/licenses/` in the source.
 

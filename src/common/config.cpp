@@ -152,6 +152,31 @@ const Profile& Config::resolve(std::string_view processName, const char* profile
     return defaults;
 }
 
+const std::vector<OverlayItem>& overlayItems() {
+    static const std::vector<OverlayItem> items = {
+        {"fps", "Frame rate shown", "Frames per second on screen, generated frames included"},
+        {"game_fps", "Game frame rate", "Frames per second the game itself renders"},
+        {"multiplier", "Multiplier", "Shown frames per game frame"},
+        {"frame_time", "Frame time", "Milliseconds between shown frames"},
+        {"latency", "Latency", "From the game handing over a frame to it being shown"},
+        {"jitter", "Frame pacing", "How unevenly frames reach the screen, in milliseconds"},
+        {"gpu_load", "GPU load", "How busy each card in use is: the game's and the frame generation card"},
+        {"gpu_temp", "GPU temperature", "Temperature of each card in use"},
+        {"gpu_vram", "GPU memory", "Video memory in use on each card in use"},
+        {"cpu_load", "CPU load", "Processor load over all cores"},
+        {"ram", "Memory", "System memory in use"},
+        {"resolution", "Resolution", "Size of the game's picture"},
+        {"profile", "Profile", "The LiquidFrames profile in use"},
+        {"clock", "Clock", "Time of day"},
+        {"text", "Your own text", "A line of text you choose"},
+    };
+    return items;
+}
+
+bool OverlayConfig::shows(std::string_view id) const {
+    return std::any_of(items.begin(), items.end(), [&](const OverlayEntry& e) { return e.id == id; });
+}
+
 Profile* Config::findGame(std::string_view name) {
     for (auto& g : games)
         if (g.name == name)
@@ -175,6 +200,45 @@ Config loadConfig(const std::filesystem::path& file, std::string* error) {
         cfg.hookMode = toml::find_or<std::string>(root, "hook_mode", "click") == "launch" ? HookMode::Launch
                                                                                           : HookMode::Click;
         cfg.hookDelaySeconds = std::clamp(toml::find_or<int>(root, "hook_delay", 10), 1, 60);
+        if (root.contains("overlay") && root.at("overlay").is_table()) {
+            const auto& o = root.at("overlay");
+            OverlayConfig& v = cfg.overlay;
+            v.enabled = toml::find_or<bool>(o, "enabled", v.enabled);
+            v.hotkey = toml::find_or<std::string>(o, "hotkey", v.hotkey);
+            v.onlyWhenFocused = toml::find_or<bool>(o, "only_when_focused", v.onlyWhenFocused);
+            v.x = std::clamp(numberOr(o, "x", v.x), 0.0, 1.0);
+            v.y = std::clamp(numberOr(o, "y", v.y), 0.0, 1.0);
+            v.textSize = std::clamp(toml::find_or<int>(o, "text_size", v.textSize), 8, 96);
+            v.font = toml::find_or<std::string>(o, "font", v.font);
+            v.boldNumbers = toml::find_or<bool>(o, "bold_numbers", v.boldNumbers);
+            v.shadow = toml::find_or<bool>(o, "shadow", v.shadow);
+            v.columns = std::clamp(toml::find_or<int>(o, "columns", v.columns), 1, 16);
+            v.labels = toml::find_or<std::string>(o, "labels", v.labels);
+            if (v.labels != "above" && v.labels != "hidden") v.labels = "left";
+            v.padding = std::clamp(toml::find_or<int>(o, "padding", v.padding), 0, 80);
+            v.spacing = std::clamp(toml::find_or<int>(o, "spacing", v.spacing), 0, 60);
+            v.radius = std::clamp(toml::find_or<int>(o, "radius", v.radius), 0, 80);
+            v.borderWidth = std::clamp(toml::find_or<int>(o, "border_width", v.borderWidth), 0, 12);
+            v.opacity = std::clamp(numberOr(o, "opacity", v.opacity), 0.0, 1.0);
+            v.textColor = toml::find_or<std::string>(o, "text_color", v.textColor);
+            v.labelColor = toml::find_or<std::string>(o, "label_color", v.labelColor);
+            v.backgroundColor = toml::find_or<std::string>(o, "background_color", v.backgroundColor);
+            v.borderColor = toml::find_or<std::string>(o, "border_color", v.borderColor);
+            v.customText = toml::find_or<std::string>(o, "custom_text", v.customText);
+            v.cards = toml::find_or<std::vector<std::string>>(o, "cards", v.cards);
+            if (o.contains("items") && o.at("items").is_array()) {
+                v.items.clear();
+                for (const auto& item : o.at("items").as_array()) {
+                    if (!item.is_table()) continue;
+                    OverlayEntry e;
+                    e.id = toml::find_or<std::string>(item, "id", "");
+                    e.color = toml::find_or<std::string>(item, "color", "");
+                    e.label = toml::find_or<std::string>(item, "label", "");
+                    for (const auto& known : overlayItems())
+                        if (e.id == known.id && !v.shows(e.id)) v.items.push_back(e);
+                }
+            }
+        }
         if (root.contains("defaults"))
             cfg.defaults = readProfile(root.at("defaults"), cfg.defaults);
         cfg.defaults.name = "Default";
@@ -198,6 +262,42 @@ bool saveConfig(const Config& cfg, const std::filesystem::path& file, std::strin
     root["version"] = 1;
     root["hook_mode"] = std::string(cfg.hookMode == HookMode::Launch ? "launch" : "click");
     root["hook_delay"] = cfg.hookDelaySeconds;
+    {
+        toml::ordered_value o(toml::ordered_table{});
+        const OverlayConfig& v = cfg.overlay;
+        o["enabled"] = v.enabled;
+        o["hotkey"] = v.hotkey;
+        o["only_when_focused"] = v.onlyWhenFocused;
+        o["x"] = v.x;
+        o["y"] = v.y;
+        o["text_size"] = v.textSize;
+        o["font"] = v.font;
+        o["bold_numbers"] = v.boldNumbers;
+        o["shadow"] = v.shadow;
+        o["columns"] = v.columns;
+        o["labels"] = v.labels;
+        o["padding"] = v.padding;
+        o["spacing"] = v.spacing;
+        o["radius"] = v.radius;
+        o["border_width"] = v.borderWidth;
+        o["opacity"] = v.opacity;
+        o["text_color"] = v.textColor;
+        o["label_color"] = v.labelColor;
+        o["background_color"] = v.backgroundColor;
+        o["border_color"] = v.borderColor;
+        o["custom_text"] = v.customText;
+        o["cards"] = v.cards;
+        toml::ordered_value items(toml::ordered_array{});
+        for (const auto& e : v.items) {
+            toml::ordered_value t(toml::ordered_table{});
+            t["id"] = e.id;
+            if (!e.color.empty()) t["color"] = e.color;
+            if (!e.label.empty()) t["label"] = e.label;
+            items.push_back(t);
+        }
+        o["items"] = items;
+        root["overlay"] = o;
+    }
     root["defaults"] = writeProfile(cfg.defaults, false);
     toml::ordered_value games(toml::ordered_array{});
     for (const auto& g : cfg.games)

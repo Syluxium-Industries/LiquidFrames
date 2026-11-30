@@ -52,6 +52,54 @@ struct Profile {
     bool matches(std::string_view processName) const;
 };
 
+struct OverlayItem {
+    const char* id;
+    const char* name;
+    const char* description;
+};
+const std::vector<OverlayItem>& overlayItems();
+
+struct OverlayEntry {
+    std::string id;
+    std::string color;
+    std::string label;
+
+    bool operator==(const OverlayEntry&) const = default;
+};
+
+struct OverlayConfig {
+    bool enabled = false;
+    std::string hotkey = "Shift+F10";
+    bool onlyWhenFocused = true;
+
+    double x = 0.015;
+    double y = 0.02;
+    int textSize = 16;
+    std::string font;
+    bool boldNumbers = true;
+    bool shadow = true;
+
+    int columns = 1;
+    std::string labels = "left";
+    int padding = 10;
+    int spacing = 4;
+    int radius = 9;
+    int borderWidth = 0;
+
+    double opacity = 0.75;
+    std::string textColor = "#e6f0ff";
+    std::string labelColor = "#22d3ee";
+    std::string backgroundColor = "#0a1222";
+    std::string borderColor = "#22d3ee";
+
+    std::vector<OverlayEntry> items = {{"fps", "", ""}, {"game_fps", "", ""}, {"latency", "", ""}, {"gpu_load", "", ""}};
+    std::string customText;
+    std::vector<std::string> cards;
+
+    bool shows(std::string_view id) const;
+    bool operator==(const OverlayConfig&) const = default;
+};
+
 enum class HookMode { Click, Launch };
 
 struct Config {
@@ -59,6 +107,7 @@ struct Config {
     int hookDelaySeconds = 10;
     Profile defaults{.name = "Default"};
     std::vector<Profile> games;
+    OverlayConfig overlay;
 
     const Profile& resolve(std::string_view processName, const char* profileOverride) const;
 

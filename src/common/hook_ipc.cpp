@@ -80,7 +80,7 @@ bool writeStatus(const LayerStatus& s) {
     std::ostringstream o;
     o << "pid=" << s.pid << "\nprocess=" << oneLine(s.process) << "\nactive=" << (s.active ? 1 : 0)
       << "\nprofile=" << oneLine(s.profile) << "\nwidth=" << s.width << "\nheight=" << s.height << "\nfps=" << s.fps
-      << "\noutput_fps=" << s.outputFps << "\nlatency_ms=" << s.latencyMs << "\njitter_ms=" << s.jitterMs << "\nnote=" << oneLine(s.note) << "\nupdated=" << std::time(nullptr) << "\n";
+      << "\noutput_fps=" << s.outputFps << "\nlatency_ms=" << s.latencyMs << "\njitter_ms=" << s.jitterMs << "\nnote=" << oneLine(s.note) << "\ngame_gpu=" << oneLine(s.gameGpu) << "\nfg_gpu=" << oneLine(s.frameGenGpu) << "\nupdated=" << std::time(nullptr) << "\n";
     return writeAtomic(statusPath(s.pid), o.str());
 }
 
@@ -99,6 +99,8 @@ std::optional<LayerStatus> readStatus(int pid) {
     s.latencyMs = std::strtod(kv["latency_ms"].c_str(), nullptr);
     s.jitterMs = std::strtod(kv["jitter_ms"].c_str(), nullptr);
     s.note = kv["note"];
+    s.gameGpu = kv["game_gpu"];
+    s.frameGenGpu = kv["fg_gpu"];
     s.updated = std::strtoll(kv["updated"].c_str(), nullptr, 10);
     return s;
 }

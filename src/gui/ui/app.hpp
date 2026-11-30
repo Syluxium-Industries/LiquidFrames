@@ -9,6 +9,7 @@
 #include "desktop/active_window.hpp"
 #include "dbus.hpp"
 #include "gpu/gpu.hpp"
+#include "overlay/overlay.hpp"
 
 #include <chrono>
 #include <memory>
@@ -54,6 +55,9 @@ public:
     int idleRedrawMs() const;
     void saveNow();
 
+    bool tickOverlay();
+    bool overlayEditing() const { return overlay_.editing(); }
+
     void showPage(int i) { page_ = i; }
     void selectGame(int i) { selected_ = i; loadEditor(); }
 
@@ -63,6 +67,7 @@ private:
     void homePage();
     void gamesPage();
     void gpusPage();
+    void overlayPage();
     void settingsPage();
     void runningGames();
     void newProfilePopup();
@@ -114,6 +119,13 @@ private:
     char newExe_[256] = {};
     std::vector<std::string> runningExes_;
     std::string reportPath_, reportText_, reportError_;
+
+    overlay::Overlay overlay_;
+    bool capturingHotkey_ = false;
+    char overlayText_[160] = {};
+    std::vector<std::string> overlayFonts_;
+    char fontFilter_[64] = {};
+    bool overlayPickCards_ = false;
 };
 
 }

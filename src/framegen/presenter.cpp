@@ -195,6 +195,7 @@ void Presenter::createSwapchain() {
     swapchain_ = next;
     extent_ = e;
     queries_ = reports_ = 0;
+    tags_.clear();
     if (timing_) {
         if (dev_.vk().vkSetSwapchainPresentTimingQueueSizeEXT(dev_.handle(), swapchain_, 64) != VK_SUCCESS) {
             timing_ = relative_ = false;
@@ -212,7 +213,7 @@ void Presenter::createSwapchain() {
 }
 
 bool Presenter::show(const Image& img, VkSemaphore waitSem, uint64_t waitValue, VkSemaphore signalSem,
-                     uint64_t signalValue, double spacing) {
+                     uint64_t signalValue, double spacing, double tag) {
     const auto& vk = dev_.vk();
     const VkDevice d = dev_.handle();
     Slot& s = slots_[cursor_++ % slots_.size()];
@@ -339,6 +340,7 @@ bool Presenter::show(const Image& img, VkSemaphore waitSem, uint64_t waitValue, 
             r = vk.vkQueuePresentKHR(dev_.presentQueue(), &pi);
         } else if (timing_ && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
             ++queries_;
+            tags_.push_back(tag);
         }
     }
     s.used = true;
@@ -363,7 +365,7 @@ void Presenter::signal(VkSemaphore waitSem, uint64_t waitValue, VkSemaphore sign
     check(dev_.vk().vkQueueSubmit2(dev_.presentQueue(), 1, &si, VK_NULL_HANDLE), "signal");
 }
 
-void Presenter::drainTiming(const std::function<void(double)>& onShown) {
+void Presenter::drainTiming(const std::function<void(double, double)>& onShown) {
     if (!timing_ || !swapchain_) return;
     for (;;) {
         std::array<VkPastPresentationTimingEXT, 16> past;
@@ -382,9 +384,14 @@ void Presenter::drainTiming(const std::function<void(double)>& onShown) {
         if (r < 0) return;
         for (uint32_t i = 0; i < pp.presentationTimingCount; ++i) {
             ++reports_;
+            double tag = -1;
+            if (!tags_.empty()) {
+                tag = tags_.front();
+                tags_.pop_front();
+            }
             for (uint32_t j = 0; j < past[i].presentStageCount; ++j)
                 if (past[i].pPresentStages[j].stage == stage_ && past[i].pPresentStages[j].time)
-                    onShown(double(past[i].pPresentStages[j].time) * 1e-9);
+                    onShown(double(past[i].pPresentStages[j].time) * 1e-9, tag);
         }
         if (r != VK_INCOMPLETE && pp.presentationTimingCount < past.size()) return;
     }

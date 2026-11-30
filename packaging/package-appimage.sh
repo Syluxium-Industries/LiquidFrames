@@ -28,7 +28,7 @@ cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$APPDIR/usr/share/doc/liquidf
 cp -r "$ROOT/packaging/licenses" "$APPDIR/usr/share/doc/liquidframes/"
 
 W="${LIQUIDFRAMES_BUILD_ROOT:-$HOME/.cache/liquidframes-build}"
-FALLBACK="libxkbcommon-x11.so.0 libxcb-xkb.so.1 libxcb-res.so.0"
+FALLBACK="libxkbcommon-x11.so.0 libxcb-xkb.so.1 libxcb-res.so.0 libxcb-shape.so.0"
 mkdir -p "$APPDIR/usr/lib/fallback"
 COPY="for l in $FALLBACK; do f=\$(ls /usr/lib/*-linux-gnu/\$l /usr/lib/\$l 2>/dev/null | head -1); [ -n \"\$f\" ] && cp -L \"\$f\" '$APPDIR/usr/lib/fallback/'; done; true"
 if [ -x "$W/sb.sh" ]; then "$W/sb.sh" rw "$OUT" "$COPY"; else sh -c "$COPY"; fi

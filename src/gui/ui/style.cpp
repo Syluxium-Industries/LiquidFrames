@@ -48,6 +48,43 @@ void gradientCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 c0, ImU32 c1) {
 }
 }
 
+std::string fontFile(const std::string& family, bool bold) {
+    std::string name;
+    for (char c : family)
+        if (c != '\'' && c != '\\' && c != ':' && c != '\n') name += c;
+    const std::string weight = bold ? ":weight=bold" : ":weight=regular";
+    if (!name.empty()) {
+        const std::string f = systemFont((name + weight).c_str(), {});
+        if (!f.empty()) return f;
+    }
+    if (bold)
+        return systemFont("sans-serif:weight=bold",
+            {"/usr/share/fonts/noto/NotoSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"});
+    return systemFont("sans-serif:weight=regular",
+        {"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/liberation/LiberationSans-Regular.ttf"});
+}
+
+std::string systemFontFile(bool bold) { return fontFile({}, bold); }
+
+std::vector<std::string> fontFamilies() {
+    std::vector<std::string> out;
+    if (FILE* p = popen("fc-list : family 2>/dev/null", "r")) {
+        char line[512];
+        while (std::fgets(line, sizeof line, p)) {
+            std::string name(line);
+            while (!name.empty() && (name.back() == '\n' || name.back() == ' ')) name.pop_back();
+            if (const auto comma = name.find(','); comma != std::string::npos) name.erase(comma);
+            if (!name.empty()) out.push_back(name);
+        }
+        pclose(p);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 const Fonts& fonts() { return g_fonts; }
 float scale() { return g_scale; }
 
@@ -57,12 +94,8 @@ Fonts setup(float s) {
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
 
-    const std::string regular = systemFont("sans-serif:weight=regular",
-        {"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
-         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/liberation/LiberationSans-Regular.ttf"});
-    const std::string bold = systemFont("sans-serif:weight=bold",
-        {"/usr/share/fonts/noto/NotoSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"});
+    const std::string regular = systemFontFile(false);
+    const std::string bold = systemFontFile(true);
     g_fonts.base = std::round(15.0f * s);
     ImFontConfig cfg;
     cfg.OversampleH = 2;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "common/config.hpp"
+#include "common/gpu_env.hpp"
 #include "common/hook_ipc.hpp"
 #include "common/paths.hpp"
 #include "common/reported_gpu.hpp"
@@ -96,6 +97,8 @@ struct Session {
     Clock::time_point nextCommandCheck{};
     bool registered = false;
     VkExtent2D extent{};
+    std::string gameGpu;
+    std::string frameGenGpu;
 };
 Session g_session;
 
@@ -143,6 +146,8 @@ void writeStatusLocked(Session& s, double fps = 0, double outFps = 0, double lat
     st.latencyMs = latencyMs;
     st.jitterMs = jitterMs;
     st.note = s.note;
+    st.gameGpu = s.gameGpu;
+    st.frameGenGpu = s.active ? s.frameGenGpu : "";
     liquidframes::ipc::writeStatus(st);
     s.registered = true;
 }
@@ -271,29 +276,8 @@ std::string hex(const std::array<uint8_t, 16>& u) {
     return s;
 }
 
-const char* const kGpuSelectionVars[] = {
-    "DRI_PRIME", "MESA_VK_DEVICE_SELECT", "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE", "__VK_LAYER_NV_optimus",
-    "__NV_PRIME_RENDER_OFFLOAD", "__NV_PRIME_RENDER_OFFLOAD_PROVIDER", "VK_LOADER_DEVICE_SELECT",
-    "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_LOADER_LAYERS_ENABLE", "VK_LOADER_LAYERS_DISABLE",
-    "VK_INSTANCE_LAYERS"};
-
-struct UnfilteredGpuEnv {
-    UnfilteredGpuEnv() {
-        for (const char* name : kGpuSelectionVars) {
-            const char* v = std::getenv(name);
-            saved.emplace_back(name, v ? std::optional<std::string>(v) : std::nullopt);
-            unsetenv(name);
-        }
-        setenv("VK_LOADER_LAYERS_DISABLE", "~implicit~", 1);
-    }
-    ~UnfilteredGpuEnv() {
-        for (const auto& [name, v] : saved) {
-            if (v) setenv(name, v->c_str(), 1);
-            else unsetenv(name);
-        }
-    }
-    std::vector<std::pair<const char*, std::optional<std::string>>> saved;
-};
+using liquidframes::kGpuSelectionVars;
+using liquidframes::UnfilteredGpuEnv;
 
 std::string fileNames(const char* list) {
     std::string out, all(list);
@@ -692,6 +676,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
                 std::lock_guard sg(g_session.lock);
                 g_session.extent = ci->imageExtent;
                 g_session.note.clear();
+                g_session.gameGpu = hex(d->game->uuid);
+                g_session.frameGenGpu = profile.frameGenGpu;
                 writeStatusLocked(g_session);
                 return VK_SUCCESS;
             } catch (const std::exception& e) {
@@ -839,6 +825,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
             d->swapchains.erase(ci->oldSwapchain);
         d->swapchains[*out] = SwapchainData{info.imageExtent, info.imageFormat, images};
     }
+    std::string usedFrameGenGpu;
     if (wantFg) {
         try {
             const std::string gpu = hex(d->game->uuid);
@@ -882,6 +869,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
             log("pacing: %s%s, present timing %s%s", profile.adaptive ? "adaptive (fills the refresh rate)" : "fixed",
                 pacing.vsync ? " with V-Sync" : "", pacing.timing ? "on" : "unavailable",
                 pacing.timing ? (pacing.relative ? " (feedback + target times)" : " (feedback)") : "");
+            usedFrameGenGpu = dual ? want : gpu;
             std::lock_guard g(g_lock);
             d->fg[*out] = std::move(fgs);
             log("frame generation on: %ux%u, %ux (%u generated per frame)", info.imageExtent.width,
@@ -899,6 +887,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     {
         std::lock_guard g(g_session.lock);
         g_session.extent = info.imageExtent;
+        if (d->game) g_session.gameGpu = hex(d->game->uuid);
+        g_session.frameGenGpu = usedFrameGenGpu;
         if (!problem.empty()) g_session.note = problem;
         else if (wantFg) g_session.note.clear();
         writeStatusLocked(g_session);
@@ -995,7 +985,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                         if (active) {
                             const auto st = remote->pacingStats();
                             std::lock_guard sg(g_session.lock);
-                            writeStatusLocked(g_session, fps, outFps, 0, st.jitterMs);
+                            writeStatusLocked(g_session, fps, outFps, st.latencyMs, st.jitterMs);
                         }
                         sc.frames = 0;
                         sc.windowStart = now;

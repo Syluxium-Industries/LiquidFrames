@@ -3,6 +3,7 @@
 
 #include "gpu/gpu.hpp"
 
+#include "common/gpu_env.hpp"
 #include "gpu/vulkan_loader.hpp"
 
 #include <cstdio>
@@ -100,15 +101,19 @@ std::vector<GpuInfo> enumerateGpus(std::string* error) {
     ici.pApplicationInfo = &app;
 
     VkInstance instance = VK_NULL_HANDLE;
-    if (VkResult r = vkCreateInstance(&ici, nullptr, &instance); r != VK_SUCCESS) {
-        if (error) *error = "vkCreateInstance failed (" + std::to_string(r) + "); is a Vulkan driver installed?";
-        return {};
+    std::vector<VkPhysicalDevice> devices;
+    {
+        UnfilteredGpuEnv everyCard;
+        if (VkResult r = vkCreateInstance(&ici, nullptr, &instance); r != VK_SUCCESS) {
+            if (error) *error = "vkCreateInstance failed (" + std::to_string(r) + "); is a Vulkan driver installed?";
+            return {};
+        }
+        uint32_t count = 0;
+        vkEnumeratePhysicalDevices(instance, &count, nullptr);
+        devices.resize(count);
+        if (count && vkEnumeratePhysicalDevices(instance, &count, devices.data()) < 0) count = 0;
+        devices.resize(count);
     }
-
-    uint32_t count = 0;
-    vkEnumeratePhysicalDevices(instance, &count, nullptr);
-    std::vector<VkPhysicalDevice> devices(count);
-    vkEnumeratePhysicalDevices(instance, &count, devices.data());
 
     std::vector<GpuInfo> out, software;
     std::set<std::string> seenUuids;

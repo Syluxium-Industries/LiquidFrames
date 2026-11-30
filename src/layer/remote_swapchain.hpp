@@ -48,6 +48,7 @@ private:
     struct Job {
         uint64_t k;
         Pacer::Plan plan;
+        double gameTime = -1;
     };
     void cleanup();
     void ensurePool(uint32_t family);
@@ -94,6 +95,8 @@ private:
     std::mutex pacerLock_;
     Pacer pacer_;
     std::atomic<int> waiting_{-1};
+    std::deque<double> latencies_;
+    double latencySum_ = 0;
 };
 
 }

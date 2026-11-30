@@ -19,10 +19,12 @@ add_executable(liquidframes
     platform/window.cpp
     platform/renderer.cpp
     ui/style.cpp
-    ui/app.cpp)
+    ui/app.cpp
+    overlay/metrics.cpp
+    overlay/overlay.cpp)
 target_include_directories(liquidframes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(liquidframes PRIVATE liquidframes-common liquidframes-gpu liquidframes-desktop liquidframes-imgui
-                      PkgConfig::LF_XCB)
+                      PkgConfig::LF_XCB ${CMAKE_DL_LIBS})
 
 install(TARGETS liquidframes RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_SOURCE_DIR}/data/liquidframes.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

@@ -23,7 +23,14 @@ is its own: nothing else to buy or install.
   (`VK_EXT_present_timing`). A 30 fps game on a 75 Hz screen shows 75 fps with under 0.1 ms of
   frame-time jitter (a fixed 2× gives 60 fps with about 6 ms).
 - **Dual-GPU.** The game renders on one GPU while another generates the frames. Any mix of AMD, NVIDIA
-  and Intel should work; tested so far on AMD.
+  and Intel should work; tested so far with AMD cards and with NVIDIA cards generating the frames. The
+  second card is found even when your desktop or launch settings show the game only one card.
+- **Overlay.** A window over your game with the numbers you pick: frame rates, latency, frame pacing,
+  the load, temperature and memory of each graphics card in use, CPU, RAM, a clock and more. You choose
+  what it shows and in which order, give each line its own colour and label, pick the font and size, lay
+  it out as a list, a single line or tiles, set its corners, border and background, and drag it where
+  you want it. A hotkey turns it on and off. It is LiquidFrames' own window on top of the game: nothing
+  is drawn into the game's picture, and clicks pass through it.
 - **Upscaling.** AMD FSR 1 with sharpening, integer, nearest and bilinear; the window goes fullscreen
   when hooked.
 - **Per-game profiles**, HDR and 10-bit output, Vulkan/DXVK/VKD3D-Proton games, Steam's container,
@@ -34,6 +41,27 @@ is its own: nothing else to buy or install.
 | Games | GPUs | Settings |
 |---|---|---|
 | ![Games](docs/screenshots/games.png) | ![GPUs](docs/screenshots/gpus.png) | ![Settings](docs/screenshots/settings.png) |
+
+| Overlay settings | Overlay styles |
+|---|---|
+| ![Overlay settings](docs/screenshots/overlay.png) | ![Overlay styles](docs/screenshots/overlay-styles.png) |
+
+## The overlay
+
+Open the **Overlay** tab, tick *Show the overlay over hooked games* and pick what it shows. It appears
+over a game once that game is hooked, while LiquidFrames is open (`liquidframes --overlay` shows it
+without the main window).
+
+- **Move and resize:** press *Move and resize it on screen*, drag the overlay, scroll over it or drag its
+  bottom right corner to resize it, and right-click it when you're done. `liquidframes --overlay edit`
+  does the same without the main window.
+- **Hotkey:** Shift+F10 by default; click the hotkey button and press your own combination.
+- **Graphics cards:** it shows the game's card, the frame generation card and the card your screens are
+  plugged into, or the cards you tick yourself. Load, temperature and memory come from the AMD and
+  NVIDIA drivers; Intel cards report no load.
+- **Limits:** the overlay is an X11 window, so it needs X11 or XWayland; on Wayland the hotkey works
+  while a game's window has the keyboard, and it does not show inside gamescope. Latency is shown where
+  the driver reports when frames reach the screen; otherwise the line reads "n/a".
 
 ## Requirements
 

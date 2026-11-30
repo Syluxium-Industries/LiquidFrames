@@ -7,6 +7,7 @@
 #include "common/hook_ipc.hpp"
 #include "common/layer_install.hpp"
 #include "gpu/gpu.hpp"
+#include "gpu/pci.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -101,6 +102,12 @@ std::string buildReport() {
           << (g.canShareAcrossGpus() ? "yes" : "NO") << ", fp16 " << (g.shaderFloat16 ? "yes" : "no") << ", shared memory "
           << (g.externalMemoryFd ? "yes" : "no") << ", shared semaphores " << (g.externalSemaphoreFd ? "yes" : "no")
           << ", host memory import " << (g.hostMemoryImport ? "yes" : "no") << "\n";
+    }
+
+    for (const auto& card : pciGpus()) {
+        const bool listed = std::any_of(gpus.begin(), gpus.end(), [&](const GpuInfo& g) { return g.pciAddress == card.address; });
+        o << (listed ? "pci " : "pci, no Vulkan driver: ") << card.address << " " << pciGpuName(card) << ", kernel driver "
+          << (card.kernelDriver.empty() ? "none" : card.kernelDriver) << (card.drivesDisplay ? ", screens connected" : "") << "\n";
     }
 
     o << "\n[Hooked programs right now]\n";

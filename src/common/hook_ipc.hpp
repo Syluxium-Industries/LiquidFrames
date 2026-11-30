@@ -24,6 +24,8 @@ struct LayerStatus {
     double latencyMs = 0;
     double jitterMs = 0;
     std::string note;
+    std::string gameGpu;
+    std::string frameGenGpu;
     int64_t updated = 0;
 };
 

@@ -321,14 +321,15 @@ VkResult RemoteSwapchain::present(VkQueue queue, uint32_t family, uint32_t image
         lastUse_[imageIndex] = copiedValue;
     }
     Pacer::Plan plan;
+    const double gameTime = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     {
         std::lock_guard pl(pacerLock_);
-        pacer_.realFrame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        pacer_.realFrame(gameTime);
         plan = pacer_.plan(waiting_.load());
     }
     {
         std::lock_guard l(jobLock_);
-        jobs_.push_back(Job{k, plan});
+        jobs_.push_back(Job{k, plan, gameTime});
     }
     jobCv_.notify_one();
     return VK_SUCCESS;
@@ -358,7 +359,18 @@ void RemoteSwapchain::workerLoop() {
             {
                 std::lock_guard pl(pacerLock_);
                 if (presenter_->refreshHint() > 0) pacer_.refreshHint(presenter_->refreshHint());
-                presenter_->drainTiming([this](double t) { pacer_.displayed(t); });
+                presenter_->drainTiming([this](double t, double gameTime) {
+                    pacer_.displayed(t);
+                    const double latency = t - gameTime;
+                    if (gameTime > 0 && latency > 0 && latency < 1.0) {
+                        latencies_.push_back(latency);
+                        latencySum_ += latency;
+                        if (latencies_.size() > 60) {
+                            latencySum_ -= latencies_.front();
+                            latencies_.pop_front();
+                        }
+                    }
+                });
             }
             waiting_ = presenter_->waiting();
             const Pacer::Plan& plan = job.plan;
@@ -374,7 +386,8 @@ void RemoteSwapchain::workerLoop() {
             if (plan.count == 0)
                 presenter_->signal(ctx_->timelineSemaphore(), ctx_->generated(k, generated_ - 1),
                                    ctx_->consumedSemaphore(), k + 1);
-            presenter_->show(ctx_->input(int(k % 2)), ctx_->timelineSemaphore(), ctx_->inputReady(k), shown, k + 1, spacing);
+            presenter_->show(ctx_->input(int(k % 2)), ctx_->timelineSemaphore(), ctx_->inputReady(k), shown, k + 1, spacing,
+                             job.gameTime);
         } catch (const std::exception& e) {
             failure_ = e.what();
             failed_ = true;
@@ -391,6 +404,7 @@ FgSwapchainStats RemoteSwapchain::pacingStats() {
     st.correction = pacer_.correction();
     st.jitterMs = pacer_.jitter() * 1e3;
     st.waiting = waiting_.load();
+    st.latencyMs = latencies_.empty() ? 0 : latencySum_ / double(latencies_.size()) * 1e3;
     return st;
 }
 

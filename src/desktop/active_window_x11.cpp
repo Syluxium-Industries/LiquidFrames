@@ -92,6 +92,16 @@ std::optional<WindowInfo> activeWindowX11(std::string* error) {
         if (error) *error = "cannot tell which process owns the focused window \"" + info.title + "\"";
         return std::nullopt;
     }
+    if (auto* g = xcb_get_geometry_reply(c.get(), xcb_get_geometry(c.get(), win), nullptr)) {
+        if (auto* t = xcb_translate_coordinates_reply(c.get(), xcb_translate_coordinates(c.get(), win, root, 0, 0), nullptr)) {
+            info.x = t->dst_x;
+            info.y = t->dst_y;
+            info.width = g->width;
+            info.height = g->height;
+            free(t);
+        }
+        free(g);
+    }
     return info;
 }
 

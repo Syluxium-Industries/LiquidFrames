@@ -3,6 +3,8 @@
 
 #include "ui/app.hpp"
 
+#include "gpu/pci.hpp"
+
 #include "common/paths.hpp"
 #include "common/processes.hpp"
 #include "gpu/report.hpp"
@@ -187,6 +189,9 @@ App::App(gui::Window* window) : window_(window) {
     refreshLayer();
     refreshRunning();
     loadEditor();
+    std::snprintf(overlayText_, sizeof overlayText_, "%s", config_.overlay.customText.c_str());
+    overlayPickCards_ = !config_.overlay.cards.empty();
+    overlay_.configure(config_.overlay, gpus_);
 }
 
 App::~App() { saveNow(); }
@@ -209,7 +214,15 @@ void App::refreshGpus() {
     if (changed) edited();
 }
 
+bool App::tickOverlay() {
+    if (!overlay_.tick()) return false;
+    config_.overlay = overlay_.config();
+    edited();
+    return true;
+}
+
 void App::edited() {
+    overlay_.configure(config_.overlay, gpus_);
     savePending_ = true;
     saveAt_ = Clock::now() + std::chrono::milliseconds(400);
 }
@@ -382,6 +395,7 @@ void App::frame() {
         case 0: homePage(); break;
         case 1: gamesPage(); break;
         case 2: gpusPage(); break;
+        case 3: overlayPage(); break;
         default: settingsPage(); break;
     }
     ImGui::PopStyleVar();
@@ -405,9 +419,9 @@ void App::header() {
     logo("LiquidFrames");
     ImGui::SameLine(0, 34 * s);
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, a.y + 13 * s));
-    const char* tabs[] = {"Home", "Games", "GPUs", "Settings"};
+    const char* tabs[] = {"Home", "Games", "GPUs", "Overlay", "Settings"};
     float x = ImGui::GetCursorScreenPos().x;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         ImGui::SetCursorScreenPos(ImVec2(x, a.y + 13 * s));
         if (pillTab(tabs[i], page_ == i)) page_ = i;
         x = ImGui::GetItemRectMax().x + 6 * s;
@@ -958,6 +972,17 @@ void App::gpusPage() {
     if (gpus_.empty()) hint(("No Vulkan GPU found: " + gpuError_).c_str());
     else if (gpus_.size() == 1) hint("One GPU found. Frame generation runs on it alongside the game.");
     else hint(fmt("%zu GPUs found. Pick the frame generation GPU per game under Games.", gpus_.size()).c_str());
+    for (const auto& card : pciGpus()) {
+        const bool listed = std::any_of(gpus_.begin(), gpus_.end(), [&](const GpuInfo& g) { return g.pciAddress == card.address; });
+        if (listed || gpus_.empty()) continue;
+        ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
+        ImGui::TextWrapped("%s", (pciGpuName(card) + " at " + card.address + " is installed but has no Vulkan driver, so it "
+                                  "isn't listed and can't generate frames. " +
+                                  (card.kernelDriver == "vfio-pci" ? "It is reserved for a virtual machine."
+                                   : card.vendorId == 0x10de ? "Install NVIDIA's driver for it."
+                                   : "Install Mesa's Vulkan driver for it (often named vulkan-radeon or vulkan-intel).")).c_str());
+        ImGui::PopStyleColor();
+    }
 
     beginCard("##gputable");
     if (ImGui::BeginTable("##g", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_PadOuterX)) {
@@ -993,6 +1018,288 @@ void App::gpusPage() {
          "that GPU shows the frames itself. Dual-GPU adds about one frame of latency.");
     endCard();
     if (button("Rescan")) refreshGpus();
+}
+
+void App::overlayPage() {
+    const float s = scale();
+    OverlayConfig& o = config_.overlay;
+    bool changed = false;
+    heading("Overlay");
+    hint("A small window on top of your game with the numbers you choose. LiquidFrames draws it as its own window, "
+         "not into the game's picture, so it shows while LiquidFrames is open.");
+    const float labelW = 210;
+    const float ctrlW = std::max(200.0f * s, ImGui::GetContentRegionAvail().x - labelW * s - 40 * s);
+    auto color = [&](const char* id, std::string& value, uint32_t fallback) {
+        const uint32_t rgb = overlay::parseColor(value, fallback);
+        float c[3] = {float((rgb >> 16) & 255) / 255.0f, float((rgb >> 8) & 255) / 255.0f, float(rgb & 255) / 255.0f};
+        if (ImGui::ColorEdit3(id, c, ImGuiColorEditFlags_NoInputs)) {
+            const auto ch = [](float v) { return uint32_t(std::clamp(std::lround(v * 255.0f), 0L, 255L)); };
+            value = overlay::formatColor((ch(c[0]) << 16) | (ch(c[1]) << 8) | ch(c[2]));
+            changed = true;
+        }
+    };
+
+    beginCard("##overlayshow", "Show");
+    if (!overlay_.problem().empty()) {
+        badge("Unavailable", Status::Bad);
+        hint(overlay_.problem().c_str());
+    }
+    changed |= checkbox("Show the overlay over hooked games", &o.enabled);
+    changed |= checkbox("Only while the game's window has the keyboard focus", &o.onlyWhenFocused);
+    bool preview = overlay_.preview();
+    if (checkbox("Preview it now with sample numbers", &preview)) overlay_.setPreview(preview);
+    label("Hotkey", labelW);
+    if (capturingHotkey_) {
+        button("Press a key combination, or Esc to cancel");
+        const ImGuiIO& io = ImGui::GetIO();
+        for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_GamepadStart && capturingHotkey_; ++k) {
+            const ImGuiKey key = ImGuiKey(k);
+            if (!ImGui::IsKeyPressed(key, false)) continue;
+            if (key == ImGuiKey_Escape) {
+                capturingHotkey_ = false;
+                break;
+            }
+            if (key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper) continue;
+            std::string combo;
+            if (io.KeyCtrl) combo += "Ctrl+";
+            if (io.KeyShift) combo += "Shift+";
+            if (io.KeyAlt) combo += "Alt+";
+            if (io.KeySuper) combo += "Super+";
+            combo += ImGui::GetKeyName(key);
+            if (overlay::validHotkey(combo)) {
+                o.hotkey = combo;
+                changed = true;
+                capturingHotkey_ = false;
+            }
+        }
+    } else {
+        if (button(o.hotkey.empty() ? "None: click to set one" : (o.hotkey + "##hotkey").c_str())) capturingHotkey_ = true;
+        ImGui::SameLine();
+        if (button("Clear", !o.hotkey.empty())) {
+            o.hotkey.clear();
+            changed = true;
+        }
+    }
+    if (!overlay_.hotkeyProblem().empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
+        ImGui::TextWrapped("%s", ("The hotkey can't be used: " + overlay_.hotkeyProblem() + ".").c_str());
+        ImGui::PopStyleColor();
+    }
+    hint("The hotkey turns the overlay on and off while you play. It works while a game's window has the keyboard; "
+         "games that run as native Wayland windows can't be reached by it.");
+    endCard();
+
+    beginCard("##overlayplace", "Place and size");
+    if (overlay_.editing()) {
+        if (primaryButton("Done moving")) overlay_.setEditing(false);
+        hint("The overlay is unlocked: drag it where you want it, scroll over it or drag its bottom right corner to "
+             "resize it, and right-click it when you're done.");
+    } else {
+        if (primaryButton("Move and resize it on screen")) overlay_.setEditing(true);
+        hint("Unlocks the overlay so you can drag it with the mouse. While you play it is locked and clicks go "
+             "through it to the game.");
+    }
+    label("Quick positions", labelW);
+    static const struct { const char* name; double x, y; } spots[] = {
+        {"Top left", 0.015, 0.02},    {"Top", 0.5, 0.02},       {"Top right", 0.985, 0.02},
+        {"Bottom left", 0.015, 0.98}, {"Bottom", 0.5, 0.98},    {"Bottom right", 0.985, 0.98}};
+    for (size_t i = 0; i < std::size(spots); ++i) {
+        if (i) ImGui::SameLine(0, 6 * s);
+        if (button(spots[i].name)) {
+            o.x = spots[i].x;
+            o.y = spots[i].y;
+            changed = true;
+        }
+    }
+    label("Text size", labelW);
+    changed |= sliderInt("##overlaysize", &o.textSize, 8, 96, "%d px", ctrlW);
+    endCard();
+
+    beginCard("##overlayshape", "Shape");
+    label("Presets", labelW);
+    if (button("List")) { o.columns = 1; o.labels = "left"; changed = true; }
+    ImGui::SameLine(0, 6 * s);
+    if (button("One line")) { o.columns = 16; o.labels = "left"; changed = true; }
+    ImGui::SameLine(0, 6 * s);
+    if (button("Tiles")) { o.columns = 2; o.labels = "above"; changed = true; }
+    ImGui::SameLine(0, 6 * s);
+    if (button("Numbers only")) { o.columns = 1; o.labels = "hidden"; changed = true; }
+    label("Columns", labelW);
+    changed |= sliderInt("##overlaycols", &o.columns, 1, 16, o.columns == 1 ? "1 (list)" : "%d", ctrlW);
+    static const char* const labelModes[][2] = {{"left", "Beside the number"}, {"above", "Above the number"}, {"hidden", "Hidden"}};
+    const char* labelMode = labelModes[0][1];
+    for (const auto& m : labelModes)
+        if (o.labels == m[0]) labelMode = m[1];
+    label("Labels", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    if (ImGui::BeginCombo("##overlaylabels", labelMode)) {
+        for (const auto& m : labelModes)
+            if (ImGui::Selectable(m[1], o.labels == m[0])) {
+                o.labels = m[0];
+                changed = true;
+            }
+        ImGui::EndCombo();
+    }
+    label("Space around the text", labelW);
+    changed |= sliderInt("##overlaypad", &o.padding, 0, 80, "%d px", ctrlW);
+    label("Space between lines", labelW);
+    changed |= sliderInt("##overlayspacing", &o.spacing, 0, 60, "%d px", ctrlW);
+    label("Corner roundness", labelW);
+    changed |= sliderInt("##overlayradius", &o.radius, 0, 80, o.radius == 0 ? "Square" : "%d px", ctrlW);
+    label("Border", labelW);
+    changed |= sliderInt("##overlayborder", &o.borderWidth, 0, 12, o.borderWidth == 0 ? "None" : "%d px", ctrlW);
+    endCard();
+
+    beginCard("##overlayfont", "Font and colours");
+    if (overlayFonts_.empty()) overlayFonts_ = fontFamilies();
+    label("Font", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    if (ImGui::BeginCombo("##overlayfont", o.font.empty() ? "System default" : o.font.c_str(), ImGuiComboFlags_HeightLarge)) {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##fontfilter", "Type to search", fontFilter_, sizeof fontFilter_);
+        if (ImGui::Selectable("System default", o.font.empty())) {
+            o.font.clear();
+            changed = true;
+        }
+        std::string needle(fontFilter_);
+        for (auto& c : needle) c = char(std::tolower(static_cast<unsigned char>(c)));
+        for (const auto& family : overlayFonts_) {
+            std::string low = family;
+            for (auto& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+            if (!needle.empty() && low.find(needle) == std::string::npos) continue;
+            if (ImGui::Selectable(family.c_str(), o.font == family)) {
+                o.font = family;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    changed |= checkbox("Bold numbers", &o.boldNumbers);
+    ImGui::SameLine(0, 30 * s);
+    changed |= checkbox("Shadow behind the text", &o.shadow);
+    int opacity = int(std::lround(o.opacity * 100));
+    label("Background strength", labelW);
+    if (sliderInt("##overlayopacity", &opacity, 0, 100, opacity == 0 ? "Clear" : "%d%%", ctrlW)) {
+        o.opacity = opacity / 100.0;
+        changed = true;
+    }
+    label("Colours", labelW);
+    color("Numbers", o.textColor, 0xe6f0ff);
+    ImGui::SameLine(0, 22 * s);
+    color("Labels", o.labelColor, 0x22d3ee);
+    ImGui::SameLine(0, 22 * s);
+    color("Background##overlaybg", o.backgroundColor, 0x0a1222);
+    ImGui::SameLine(0, 22 * s);
+    color("Border##overlaybd", o.borderColor, 0x22d3ee);
+    hint("Each line can also have its own colour: see below.");
+    endCard();
+
+    beginCard("##overlayitems", "What it shows");
+    hint("Ticked lines are shown, in this order. Each one can have its own colour and its own label. The GPU lines "
+         "give one row for each card in use: the game's card and the frame generation card.");
+    auto known = [](const std::string& id) -> const OverlayItem* {
+        for (const auto& item : overlayItems())
+            if (id == item.id) return &item;
+        return nullptr;
+    };
+    auto describe = [&](const OverlayItem& item, float x) {
+        ImGui::SameLine(x);
+        ImGui::PushStyleColor(ImGuiCol_Text, col::muted);
+        ImGui::TextUnformatted(item.description);
+        ImGui::PopStyleColor();
+    };
+    int moveFrom = -1, moveTo = -1, remove = -1;
+    for (int i = 0; i < int(o.items.size()); ++i) {
+        OverlayEntry& entry = o.items[size_t(i)];
+        const OverlayItem* item = known(entry.id);
+        if (!item) continue;
+        ImGui::PushID(item->id);
+        bool on = true;
+        if (checkbox(item->name, &on)) remove = i;
+        ImGui::SameLine(220 * s);
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::ArrowButton("##up", ImGuiDir_Up)) { moveFrom = i; moveTo = i - 1; }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 4 * s);
+        ImGui::BeginDisabled(i + 1 == int(o.items.size()));
+        if (ImGui::ArrowButton("##down", ImGuiDir_Down)) { moveFrom = i; moveTo = i + 1; }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 12 * s);
+        color("##color", entry.color, overlay::parseColor(o.textColor, 0xe6f0ff));
+        ImGui::SameLine(0, 4 * s);
+        if (button("Reset", !entry.color.empty())) {
+            entry.color.clear();
+            changed = true;
+        }
+        const bool gpuLine = entry.id.rfind("gpu_", 0) == 0;
+        if (!gpuLine && entry.id != "text") {
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%s", entry.label.c_str());
+            ImGui::SameLine(0, 12 * s);
+            ImGui::SetNextItemWidth(150 * s);
+            if (ImGui::InputTextWithHint("##label", "Own label", buf, sizeof buf)) {
+                entry.label = buf;
+                changed = true;
+            }
+        }
+        describe(*item, 640 * s);
+        ImGui::PopID();
+    }
+    for (const auto& item : overlayItems()) {
+        if (o.shows(item.id)) continue;
+        ImGui::PushID(item.id);
+        bool on = false;
+        if (checkbox(item.name, &on)) {
+            o.items.push_back({item.id, "", ""});
+            changed = true;
+        }
+        describe(item, 220 * s);
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        o.items.erase(o.items.begin() + remove);
+        changed = true;
+    } else if (moveFrom >= 0) {
+        std::swap(o.items[size_t(moveFrom)], o.items[size_t(moveTo)]);
+        changed = true;
+    }
+    label("Your own text", labelW);
+    ImGui::SetNextItemWidth(ctrlW);
+    if (ImGui::InputText("##overlaytext", overlayText_, sizeof overlayText_)) {
+        o.customText = overlayText_;
+        changed = true;
+    }
+    endCard();
+
+    beginCard("##overlaycards", "Graphics cards");
+    const auto cards = overlay::knownCards(gpus_);
+    if (checkbox("Choose the cards myself", &overlayPickCards_)) {
+        o.cards.clear();
+        if (overlayPickCards_)
+            for (const auto& c : cards)
+                if (!c.pci.empty()) o.cards.push_back(c.pci);
+        changed = true;
+    }
+    if (!overlayPickCards_) {
+        hint("The GPU lines show the cards in use by themselves: the game's card, the frame generation card and the "
+             "card your screens are plugged into.");
+    } else {
+        for (const auto& c : cards) {
+            if (c.pci.empty()) continue;
+            auto it = std::find(o.cards.begin(), o.cards.end(), c.pci);
+            bool on = it != o.cards.end();
+            const std::string text = c.name + (c.display ? "  (screens)" : "") + "##" + c.pci;
+            if (checkbox(text.c_str(), &on)) {
+                if (on) o.cards.push_back(c.pci);
+                else o.cards.erase(it);
+                changed = true;
+            }
+        }
+        if (o.cards.empty()) hint("No card is ticked, so the GPU lines are empty.");
+    }
+    endCard();
+
+    if (changed) edited();
 }
 
 void App::settingsPage() {

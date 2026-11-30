@@ -13,6 +13,7 @@ struct WindowInfo {
     std::string title;
     std::string windowClass;
     std::string source;
+    int x = 0, y = 0, width = 0, height = 0;
 };
 
 std::optional<WindowInfo> activeWindowX11(std::string* error = nullptr);

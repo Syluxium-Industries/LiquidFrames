@@ -6,6 +6,7 @@
 #include "imgui.h"
 
 #include <string>
+#include <vector>
 
 namespace liquidframes::ui {
 
@@ -18,6 +19,9 @@ struct Fonts {
 };
 
 Fonts setup(float scale);
+std::string systemFontFile(bool bold);
+std::string fontFile(const std::string& family, bool bold);
+std::vector<std::string> fontFamilies();
 const Fonts& fonts();
 float scale();
 

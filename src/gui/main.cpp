@@ -4,7 +4,10 @@
 #include "common/layer_install.hpp"
 #include "common/paths.hpp"
 #include "common/png.hpp"
+#include "common/config.hpp"
 #include "dbus.hpp"
+#include "gpu/gpu.hpp"
+#include "overlay/overlay.hpp"
 #include "platform/renderer.hpp"
 #include "platform/window.hpp"
 #include "ui/app.hpp"
@@ -50,6 +53,36 @@ int fullscreenCommand(int pid, bool on) {
     return 0;
 }
 
+int overlayCommand(bool edit) {
+    overlay::Overlay shown;
+    if (!shown.available()) {
+        std::fprintf(stderr, "liquidframes: %s\n", shown.problem().c_str());
+        return 1;
+    }
+    const auto gpus = enumerateGpus();
+    const auto file = defaultConfigPath();
+    shown.setEditing(edit);
+    std::filesystem::file_time_type stamp{};
+    bool first = true;
+    for (;;) {
+        std::error_code ec;
+        const auto changed = std::filesystem::last_write_time(file, ec);
+        if (first || (!ec && changed != stamp)) {
+            first = false;
+            stamp = changed;
+            shown.configure(loadConfig(file).overlay, gpus);
+        }
+        if (shown.tick()) {
+            Config config = loadConfig(file);
+            config.overlay = shown.config();
+            saveConfig(config, file);
+            stamp = std::filesystem::last_write_time(file, ec);
+            if (edit && !shown.editing()) return 0;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
 int screenshots(const char* dir) {
     int w = 1180, h = 800;
     if (const char* size = std::getenv("LIQUIDFRAMES_SCREENSHOT_SIZE")) std::sscanf(size, "%dx%d", &w, &h);
@@ -71,7 +104,7 @@ int screenshots(const char* dir) {
         }
         writePng(std::filesystem::path(dir) / name, uint32_t(w), uint32_t(h), renderer.readback());
     };
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         app.showPage(i);
         shot("page-" + std::to_string(i) + ".png");
     }
@@ -95,6 +128,8 @@ int main(int argc, char** argv) {
     }
     setenv("DISABLE_LIQUIDFRAMES", "1", 1);
     if (argc > 1 && std::strcmp(argv[1], "--probe") == 0) return probeCommand();
+    if (argc > 1 && std::strcmp(argv[1], "--overlay") == 0)
+        return overlayCommand(argc > 2 && std::strcmp(argv[2], "edit") == 0);
     if (argc > 3 && std::strcmp(argv[1], "--fullscreen") == 0)
         return fullscreenCommand(std::atoi(argv[2]), std::strcmp(argv[3], "on") == 0);
     refreshInstalledLayerCopy();
@@ -123,10 +158,11 @@ int main(int argc, char** argv) {
             auto lastDraw = last;
             int extraFrames = 2;
             while (window.pump()) {
+                if (app.tickOverlay()) window.markDirty();
                 const auto now = std::chrono::steady_clock::now();
                 const bool timer = now - lastDraw >= std::chrono::milliseconds(app.idleRedrawMs());
                 if (!window.dirty() && !timer && extraFrames == 0) {
-                    window.wait(std::min(app.idleRedrawMs(), 100));
+                    window.wait(app.overlayEditing() ? 8 : std::min(app.idleRedrawMs(), 100));
                     continue;
                 }
                 extraFrames = window.dirty() ? 2 : std::max(0, extraFrames - 1);

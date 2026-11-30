@@ -6,6 +6,7 @@
 #include "framegen/engine.hpp"
 #include "framegen/window.hpp"
 
+#include <deque>
 #include <array>
 #include <functional>
 
@@ -20,7 +21,7 @@ public:
     Presenter& operator=(const Presenter&) = delete;
 
     bool show(const Image& img, VkSemaphore waitSem, uint64_t waitValue, VkSemaphore signalSem, uint64_t signalValue,
-              double spacing = 0);
+              double spacing = 0, double tag = -1);
     void signal(VkSemaphore waitSem, uint64_t waitValue, VkSemaphore signalSem, uint64_t signalValue);
 
     bool timing() const { return timing_; }
@@ -28,7 +29,7 @@ public:
     int waiting() const { return timing_ ? int(queries_ - reports_) : -1; }
     double refreshHint() const { return refreshHint_; }
     void refreshFallback(double period) { if (refreshHint_ <= 0) refreshHint_ = period; }
-    void drainTiming(const std::function<void(double)>& onShown);
+    void drainTiming(const std::function<void(double, double)>& onShown);
 
     VkSemaphore shownTimeline() const { return shown_; }
 
@@ -58,6 +59,7 @@ private:
     bool timing_ = false, relative_ = false;
     VkPresentStageFlagsEXT stage_ = 0;
     uint64_t queries_ = 0, reports_ = 0;
+    std::deque<double> tags_;
     double refreshHint_ = 0;
 };
 

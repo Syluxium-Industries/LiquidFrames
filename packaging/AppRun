@@ -5,7 +5,7 @@ HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 LDC=$(command -v ldconfig || echo /sbin/ldconfig)
 KNOWN=$("$LDC" -p 2>/dev/null)
 if [ -n "$KNOWN" ]; then
-    for l in libxkbcommon-x11.so.0 libxcb-xkb.so.1 libxcb-res.so.0; do
+    for l in libxkbcommon-x11.so.0 libxcb-xkb.so.1 libxcb-res.so.0 libxcb-shape.so.0; do
         case "$KNOWN" in
             *"$l"*) ;;
             *) LD_LIBRARY_PATH="$HERE/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; export LD_LIBRARY_PATH; break ;;

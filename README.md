@@ -1,68 +1,97 @@
-# LiquidFrames for ARM (highly experimental)
+# LiquidFrames for ARM
 
-> **Highly experimental.** This branch is the ARM Linux (aarch64) line of LiquidFrames, version 0.1.0.
-> It is for testers only and may not work on your device at all. What to expect:
->
-> - **Speed depends entirely on the GPU.** On a Raspberry Pi 4 the engine needs over a second per frame, so
->   frame generation there is a correctness test, not something to play with. Faster ARM GPUs have not been
->   tested yet.
-> - **Native ARM Vulkan programs only.** x86 games running through an emulator such as FEX or Box64 load
->   x86 Vulkan layers, so they usually can't load this build. Setups that pass Vulkan straight to the native
->   driver may work; this is untested.
-> - Tested so far: correct output on the Raspberry Pi 4 (V3DV) and in an emulated arm64 system. No real game
->   has been run.
-> - Drivers that can't share memory between devices (such as V3DV) use plain copies, which are slower.
->
-> The x86_64 version is on the `main` branch. Reports from ARM devices are very welcome: please include
-> the output of `liquidframes-cli report`.
+**Frame generation for ARM Linux (aarch64). Highly experimental: for testers only.**
 
-**Smoother Linux games: frame generation, adaptive pacing and upscaling, on one GPU or two.**
+LiquidFrames creates extra frames between a program's real ones, using its own frame generation engine,
+[**Syluxium Motion**](https://github.com/Syluxium-Industries/Syluxium-motion). This branch is the ARM line
+of LiquidFrames, with its own version numbers starting at **0.1.0**. The x86_64 version lives on the
+[`main`](https://github.com/Syluxium-Industries/LiquidFrames/tree/main) branch.
 
-LiquidFrames creates extra frames between a game's real ones, so a game running at 40 fps can fill a
-100 Hz display. Its frame generation engine, [**Syluxium Motion**](https://github.com/Syluxium-Industries/Syluxium-motion),
-is its own: nothing else to buy or install.
+> **Highly experimental.** This build may not work on your device at all, and nothing here is meant for
+> everyday use yet. Its purpose is to find out which ARM devices and drivers can run frame generation, and
+> how fast. Reports of failures are as useful as reports of success.
 
-![Home](docs/screenshots/home.png)
+> Free software under the GNU AGPL-3.0.
 
-> Free software under the GNU AGPL-3.0. Early releases: testers welcome.
+## What to expect
 
-## Features
+- **Speed depends entirely on the GPU.** On a Raspberry Pi 4 the engine needs 1.2 to 2.5 seconds per frame
+  at 1280x720, so frame generation there only shows that it works; it's not something to play with.
+  Faster ARM GPUs have not been tested yet.
+- **Native ARM Vulkan programs only.** LiquidFrames is a Vulkan layer, and a layer has to match the
+  program's architecture. x86 games running through an emulator such as FEX or Box64 load x86 layers, so
+  they usually can't load this build. Setups that pass Vulkan straight to the native driver may work;
+  this is untested.
+- **No real game has been run yet.**
 
-- **Click to hook.** Press Start, click the game window, and frame generation switches on: no restart,
-  no launch options. Steam launch options (`LIQUIDFRAMES=1 %command%`) work too.
-- **Syluxium Motion.** Coarse-to-fine motion estimation on the GPU (two-channel matching,
-  propagation, overlay detection) and motion-compensated interpolation at any point in time. About
-  1.3 ms per real frame at 720p, 2.0 ms at 1080p and 3.2 ms at 1440p on an RX 7700 XT; each extra
-  generated frame adds about 0.25-0.45 ms. Performance mode: about 1.35 ms at 1080p.
-- **Adaptive mode.** Instead of a fixed 2×/3×, it fills the display's refresh rate at any fraction
-  (2.5×, 3.2×…) and times each frame to when it's shown, using the display's real timing
-  (`VK_EXT_present_timing`). A 30 fps game on a 75 Hz screen shows 75 fps with under 0.1 ms of
-  frame-time jitter (a fixed 2× gives 60 fps with about 6 ms).
-- **Dual-GPU.** The game renders on one GPU while another generates the frames. Any mix of AMD, NVIDIA
-  and Intel should work; tested so far on AMD.
-- **Upscaling.** AMD FSR 1 with sharpening, integer, nearest and bilinear; the window goes fullscreen
-  when hooked.
-- **Per-game profiles**, HDR and 10-bit output, Vulkan/DXVK/VKD3D-Proton games, Steam's container,
-  no root needed.
+## Tested so far
 
-## Screenshots
-
-| Games | GPUs | Settings |
+| Device | GPU and driver | Result |
 |---|---|---|
-| ![Games](docs/screenshots/games.png) | ![GPUs](docs/screenshots/gpus.png) | ![Settings](docs/screenshots/settings.png) |
+| Raspberry Pi 4 Model B | V3D 4.2, Mesa V3DV, Vulkan 1.3 | Engine output matches the x86 version within about 0.5 dB on all eight test scenes at 2x, 3x and 4x. Live frame generation ran in a small test program (1 fps in, 2 fps shown). |
+| Emulated arm64 system (Debian 12 and 13) | Software renderer | Installs; the command-line tool and report work from the `.tar.gz`, `.run` and AppImage. The app window hasn't been tested. |
+
+The Raspberry Pi runs used a development build of the same code.
+
+## Devices we'd like reports from
+
+None of these have been tested. They have Vulkan drivers that may be able to run LiquidFrames:
+
+- Raspberry Pi 5 (V3DV)
+- Boards with Mali GPUs, such as RK3588 (PanVK)
+- Snapdragon laptops and boards running Linux (Turnip)
+- Apple Silicon Macs running Asahi Linux (Honeykrisp)
+- ARM workstations and servers with a PCIe graphics card (RADV or NVIDIA)
+
+## What's different on ARM
+
+- **Drivers with fewer features.** Shader variants with declared image formats for drivers that can't
+  write images without them, 16-bit motion images where 32-bit floats can't be filtered, and support for
+  Vulkan 1.1 devices in the engine.
+- **Plain copies when sharing isn't possible.** On drivers that can't share images, memory or semaphores
+  between devices (V3DV, for example), frames pass between the program and the engine through plain
+  copies. This works, but it's slower than sharing.
+- **Longer waits on slow GPUs.** `SYLUXIUM_MOTION_PATIENCE` scales the engine's wait limits (for example
+  `SYLUXIUM_MOTION_PATIENCE=60` on a Raspberry Pi 4).
+
+Everything else is the same app as on x86_64: click to hook, adaptive pacing, upscaling, per-program
+profiles and dual-GPU. On ARM these are untested.
+
+## How to test
+
+1. Install one of the downloads (below) and run `liquidframes-cli gpus`. It lists your GPUs and whether
+   each one can generate frames.
+2. Start a native ARM Vulkan program with `LIQUIDFRAMES=1` set, or press Start in the app and click the
+   program's window.
+3. Open an issue with your device, GPU and driver, what happened, and the output of
+   `liquidframes-cli report` (or **Settings → Report a problem** in the app).
 
 ## Requirements
 
-- 64-bit Linux on aarch64 (this branch), glibc 2.36 or newer for the release build.
-- A Vulkan 1.2 driver or newer: Mesa RADV/ANV or NVIDIA. Aimed at AMD Vega and NVIDIA GTX 600 (Kepler) and newer, testers wanted; older cards may work.
-- Dual-GPU: `VK_EXT_external_memory_host` on both GPUs (RADV, ANV and NVIDIA have it).
+- 64-bit ARM Linux (aarch64) with glibc 2.36 or newer: Raspberry Pi OS bookworm or newer, Debian 12+,
+  Ubuntu 24.04+.
+- A Vulkan 1.2 driver or newer. The engine also supports Vulkan 1.1 drivers, but that hasn't been tested
+  with the whole app.
+
+## Downloads
+
+From the [ARM releases](https://github.com/Syluxium-Industries/LiquidFrames/releases?q=arm) (marked
+Pre-release):
+
+- `LiquidFrames-<version>-aarch64.tar.gz`: unpack and run `./install.sh` (per user, no root) or
+  `sudo ./install.sh --system`; `uninstall.sh [--purge]` removes it.
+- `LiquidFrames-<version>-aarch64.run`: one file; run it and the app starts (it unpacks itself once into
+  `~/.cache/liquidframes`). `--install` installs it permanently, `cli ...` runs the command-line tool.
+- `LiquidFrames-<version>-aarch64.AppImage`: the usual single-file AppImage, mounted with FUSE
+  (`APPIMAGE_EXTRACT_AND_RUN=1` without it); `cli ...` runs the command-line tool.
 
 ## Building
 
-Needs a C++20 compiler, CMake ≥ 3.22, Ninja, libxcb (+ xcb-res, xcb-xkb), libxkbcommon (+ x11), `glslc`
-and the Vulkan loader. Vulkan headers, toml11 and the Syluxium Motion engine are downloaded if missing
-(or point `LIQUIDFRAMES_ENGINE_DIR` at a local engine checkout). This branch builds the engine's
-`arm-experimental` branch.
+On an ARM device, or in an arm64 Debian 12 system for builds that run on older distributions. Needs a
+C++20 compiler, CMake ≥ 3.22, Ninja, libxcb (+ xcb-res, xcb-xkb), libxkbcommon (+ x11), `glslc` and the
+Vulkan loader. Vulkan headers, toml11 and the engine are downloaded if missing; this branch uses the
+engine's [`arm-experimental`](https://github.com/Syluxium-Industries/Syluxium-motion/tree/arm-experimental)
+branch (or point `LIQUIDFRAMES_ENGINE_DIR` at a local checkout of it).
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -70,18 +99,10 @@ cmake --build build
 build/bin/liquidframes
 ```
 
-## Release downloads
-
-`packaging/package-release.sh <build-dir>` makes, in `build/release/`:
-
-- `LiquidFrames-<version>-<arch>.tar.gz`: unpack and run `./install.sh` (per user, no root) or
-  `sudo ./install.sh --system`; `uninstall.sh [--purge]` removes it.
-- `LiquidFrames-<version>-<arch>.run`: one file; run it and the app starts (it unpacks itself once into
-  `~/.cache/liquidframes`). `LiquidFrames.run --install` installs it permanently, `cli ...` runs the
-  command-line tool.
-- `LiquidFrames-<version>-<arch>.AppImage` (`packaging/package-appimage.sh <build-dir>`): the usual
-  single-file AppImage, mounted with FUSE (`APPIMAGE_EXTRACT_AND_RUN=1` without it); `cli ...` runs the
-  command-line tool. Needs the AppImage type 2 runtime in build/tools/runtime-<arch>.
+`packaging/package-release.sh <build-dir>` makes the `.tar.gz` and `.run` in `build/release/`, and
+`packaging/package-appimage.sh <build-dir>` the AppImage (it needs the AppImage type 2 runtime in
+`build/tools/runtime-aarch64`). File names follow the machine architecture; `LIQUIDFRAMES_ARCH`
+overrides it.
 
 ## Layout
 
@@ -90,7 +111,7 @@ build/bin/liquidframes
 | App (Dear ImGui on Vulkan, own xcb window and D-Bus client) | `src/gui` |
 | Single-file launcher | `src/run` |
 | Command-line tool | `src/cli` |
-| Vulkan layer: hooking, swapchains, pacing, upscaling, dual-GPU | `src/layer` |
+| Vulkan layer: hooking, swapchains, pacing, upscaling, dual-GPU, plain-copy path | `src/layer` |
 | LiquidFrames' side of frame generation (presenter, dual-GPU bridge); the engine is the separate Syluxium Motion project | `src/framegen` |
 | Config, layer install, hook IPC | `src/common` |
 

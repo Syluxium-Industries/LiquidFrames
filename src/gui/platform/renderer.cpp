@@ -12,9 +12,11 @@
 #include <xcb/xcb.h>
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace liquidframes::gui {
 
@@ -26,6 +28,104 @@ void checkFn(VkResult r) {
     if (r < 0) throw std::runtime_error("Vulkan error " + std::to_string(int(r)) + " while drawing the window");
 }
 constexpr VkFormat kOffscreenFormat = VK_FORMAT_B8G8R8A8_UNORM;
+
+struct WindowGpu {
+    VkPhysicalDevice physical = VK_NULL_HANDLE;
+    uint32_t family = 0;
+    VkSurfaceFormatKHR format{};
+    int rank = 0;
+};
+
+std::vector<VkSurfaceFormatKHR> surfaceFormats(VkPhysicalDevice pd, VkSurfaceKHR surface) {
+    uint32_t n = 0;
+    if (vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surface, &n, nullptr) != VK_SUCCESS || n == 0) return {};
+    std::vector<VkSurfaceFormatKHR> formats(n);
+    const VkResult r = vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surface, &n, formats.data());
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) return {};
+    formats.resize(n);
+    return formats;
+}
+
+bool canShow(VkPhysicalDevice pd, VkSurfaceKHR surface, WindowGpu& out) {
+    uint32_t n = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, nullptr);
+    std::vector<VkQueueFamilyProperties> families(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(pd, &n, families.data());
+    uint32_t family = uint32_t(-1);
+    for (uint32_t i = 0; i < n && family == uint32_t(-1); ++i) {
+        VkBool32 ok = VK_FALSE;
+        if ((families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) &&
+            vkGetPhysicalDeviceSurfaceSupportKHR(pd, i, surface, &ok) == VK_SUCCESS && ok)
+            family = i;
+    }
+    if (family == uint32_t(-1)) return false;
+
+    const auto formats = surfaceFormats(pd, surface);
+    if (formats.empty()) return false;
+    VkSurfaceCapabilitiesKHR caps{};
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(pd, surface, &caps) != VK_SUCCESS) return false;
+    uint32_t modes = 0;
+    if (vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surface, &modes, nullptr) != VK_SUCCESS || modes == 0) return false;
+
+    VkSurfaceFormatKHR format = formats[0];
+    bool found = false;
+    for (VkFormat want : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
+        for (const auto& f : formats)
+            if (!found && f.format == want && f.colorSpace == VK_COLORSPACE_SRGB_NONLINEAR_KHR) {
+                format = f;
+                found = true;
+            }
+    }
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(pd, &props);
+    out.physical = pd;
+    out.family = family;
+    out.format = format;
+    out.rank = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 0
+               : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 2 : 1;
+    return true;
+}
+
+VkDevice createDevice(VkPhysicalDevice pd, uint32_t family, bool swapchain) {
+    const float prio = 1.0f;
+    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qci.queueFamilyIndex = family;
+    qci.queueCount = 1;
+    qci.pQueuePriorities = &prio;
+    const char* devExts[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.queueCreateInfoCount = 1;
+    dci.pQueueCreateInfos = &qci;
+    dci.enabledExtensionCount = swapchain ? 1 : 0;
+    dci.ppEnabledExtensionNames = devExts;
+    VkDevice device = VK_NULL_HANDLE;
+    return vkCreateDevice(pd, &dci, nullptr, &device) == VK_SUCCESS ? device : VK_NULL_HANDLE;
+}
+
+bool swapchainWorks(const WindowGpu& gpu, VkDevice device, VkSurfaceKHR surface, int width, int height) {
+    VkSurfaceCapabilitiesKHR caps{};
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu.physical, surface, &caps) != VK_SUCCESS) return false;
+    VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    sci.surface = surface;
+    sci.minImageCount = std::max<uint32_t>(caps.minImageCount, 2);
+    if (caps.maxImageCount) sci.minImageCount = std::min(sci.minImageCount, caps.maxImageCount);
+    sci.imageFormat = gpu.format.format;
+    sci.imageColorSpace = gpu.format.colorSpace;
+    sci.imageExtent = caps.currentExtent.width == 0xFFFFFFFFu ? VkExtent2D{uint32_t(width), uint32_t(height)}
+                                                                : caps.currentExtent;
+    if (sci.imageExtent.width == 0 || sci.imageExtent.height == 0) return true;
+    sci.imageArrayLayers = 1;
+    sci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    sci.preTransform = caps.currentTransform;
+    sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    sci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    sci.clipped = VK_TRUE;
+    VkSwapchainKHR sc = VK_NULL_HANDLE;
+    if (vkCreateSwapchainKHR(device, &sci, nullptr, &sc) != VK_SUCCESS || !sc) return false;
+    vkDestroySwapchainKHR(device, sc, nullptr);
+    return true;
+}
 }
 
 struct Renderer::Impl {
@@ -124,27 +224,43 @@ Renderer::Renderer(Window* window, int width, int height) : d_(std::make_unique<
         check(vkCreateXcbSurfaceKHR(d_->instance, &sci, nullptr, &d_->surface), "window surface");
     }
 
-    d_->physical = ImGui_ImplVulkanH_SelectPhysicalDevice(d_->instance);
-    if (!d_->physical) throw std::runtime_error("no Vulkan GPU");
-    d_->family = ImGui_ImplVulkanH_SelectQueueFamilyIndex(d_->physical);
-    if (d_->family == uint32_t(-1)) throw std::runtime_error("no graphics queue");
+    VkSurfaceFormatKHR windowFormat{};
     if (window) {
-        VkBool32 ok = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(d_->physical, d_->family, d_->surface, &ok);
-        if (!ok) throw std::runtime_error("the GPU can't show the window");
+        uint32_t count = 0;
+        vkEnumeratePhysicalDevices(d_->instance, &count, nullptr);
+        std::vector<VkPhysicalDevice> all(count);
+        if (count && vkEnumeratePhysicalDevices(d_->instance, &count, all.data()) < 0) count = 0;
+        all.resize(count);
+        std::vector<WindowGpu> candidates;
+        for (VkPhysicalDevice pd : all) {
+            WindowGpu gpu;
+            if (canShow(pd, d_->surface, gpu)) candidates.push_back(gpu);
+        }
+        std::stable_sort(candidates.begin(), candidates.end(),
+                         [](const WindowGpu& a, const WindowGpu& b) { return a.rank < b.rank; });
+        for (const WindowGpu& gpu : candidates) {
+            VkDevice device = createDevice(gpu.physical, gpu.family, true);
+            if (!device) continue;
+            if (!swapchainWorks(gpu, device, d_->surface, window->width(), window->height())) {
+                vkDestroyDevice(device, nullptr);
+                continue;
+            }
+            d_->physical = gpu.physical;
+            d_->family = gpu.family;
+            d_->device = device;
+            windowFormat = gpu.format;
+            break;
+        }
+        if (!d_->device)
+            throw std::runtime_error(all.empty() ? "no Vulkan GPU was found" : "none of the GPUs can show the window");
+    } else {
+        d_->physical = ImGui_ImplVulkanH_SelectPhysicalDevice(d_->instance);
+        if (!d_->physical) throw std::runtime_error("no Vulkan GPU");
+        d_->family = ImGui_ImplVulkanH_SelectQueueFamilyIndex(d_->physical);
+        if (d_->family == uint32_t(-1)) throw std::runtime_error("no graphics queue");
+        d_->device = createDevice(d_->physical, d_->family, false);
+        if (!d_->device) throw std::runtime_error("Vulkan device for the window failed");
     }
-    const float prio = 1.0f;
-    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    qci.queueFamilyIndex = d_->family;
-    qci.queueCount = 1;
-    qci.pQueuePriorities = &prio;
-    const char* devExts[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    dci.queueCreateInfoCount = 1;
-    dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = window ? 1 : 0;
-    dci.ppEnabledExtensionNames = devExts;
-    check(vkCreateDevice(d_->physical, &dci, nullptr, &d_->device), "Vulkan device for the window");
     vkGetDeviceQueue(d_->device, d_->family, 0, &d_->queue);
 
     ImGui_ImplVulkan_InitInfo ii{};
@@ -160,9 +276,7 @@ Renderer::Renderer(Window* window, int width, int height) : d_(std::make_unique<
     if (window) {
         auto& wd = d_->wd;
         wd.Surface = d_->surface;
-        const VkFormat want[] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM};
-        wd.SurfaceFormat = ImGui_ImplVulkanH_SelectSurfaceFormat(d_->physical, d_->surface, want, 2,
-                                                                 VK_COLORSPACE_SRGB_NONLINEAR_KHR);
+        wd.SurfaceFormat = windowFormat;
         const VkPresentModeKHR modes[] = {VK_PRESENT_MODE_FIFO_KHR};
         wd.PresentMode = ImGui_ImplVulkanH_SelectPresentMode(d_->physical, d_->surface, modes, 1);
         wd.ClearValue.color = {{0x0a / 255.0f, 0x12 / 255.0f, 0x22 / 255.0f, 1.0f}};

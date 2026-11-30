@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 B=$(realpath "${1:-$ROOT/build/pgo}")
-VERSION=$(grep -oP '^\s+VERSION \K[0-9]+\.[0-9]+\.[0-9]+' "$ROOT/CMakeLists.txt" | head -1)
+VERSION=$(grep -oP '^\s+VERSION \K[0-9]+(\.[0-9]+){2,3}' "$ROOT/CMakeLists.txt" | head -1)
 NAME="LiquidFrames-$VERSION-x86_64"
 OUT="$ROOT/build/release"
 STAGE="$OUT/$NAME"

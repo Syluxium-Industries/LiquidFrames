@@ -271,12 +271,71 @@ std::string hex(const std::array<uint8_t, 16>& u) {
     return s;
 }
 
-liquidframes::fg::Device* engineFor(const std::string& uuid, bool performance, bool dual = false, bool present = false) {
+const char* const kGpuSelectionVars[] = {
+    "DRI_PRIME", "MESA_VK_DEVICE_SELECT", "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE", "__VK_LAYER_NV_optimus",
+    "__NV_PRIME_RENDER_OFFLOAD", "__NV_PRIME_RENDER_OFFLOAD_PROVIDER", "VK_LOADER_DEVICE_SELECT",
+    "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "VK_LOADER_LAYERS_ENABLE", "VK_LOADER_LAYERS_DISABLE",
+    "VK_INSTANCE_LAYERS"};
+
+struct UnfilteredGpuEnv {
+    UnfilteredGpuEnv() {
+        for (const char* name : kGpuSelectionVars) {
+            const char* v = std::getenv(name);
+            saved.emplace_back(name, v ? std::optional<std::string>(v) : std::nullopt);
+            unsetenv(name);
+        }
+        setenv("VK_LOADER_LAYERS_DISABLE", "~implicit~", 1);
+    }
+    ~UnfilteredGpuEnv() {
+        for (const auto& [name, v] : saved) {
+            if (v) setenv(name, v->c_str(), 1);
+            else unsetenv(name);
+        }
+    }
+    std::vector<std::pair<const char*, std::optional<std::string>>> saved;
+};
+
+std::string fileNames(const char* list) {
+    std::string out, all(list);
+    size_t start = 0;
+    while (start <= all.size()) {
+        size_t end = all.find(':', start);
+        if (end == std::string::npos) end = all.size();
+        const std::string part = all.substr(start, end - start);
+        if (!part.empty()) {
+            if (!out.empty()) out += ' ';
+            out += std::filesystem::path(part).filename().string();
+        }
+        start = end + 1;
+    }
+    return out;
+}
+
+std::string gpuSelectionSettings() {
+    std::string s;
+    auto add = [&s](const std::string& item) {
+        if (!s.empty()) s += ", ";
+        s += item;
+    };
+    for (const char* name : kGpuSelectionVars)
+        if (const char* v = std::getenv(name)) add(std::string(name) + "=" + v);
+    for (const char* name : {"VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"})
+        if (const char* v = std::getenv(name)) add(std::string(name) + " (" + fileNames(v) + ")");
+    std::error_code ec;
+    if (std::filesystem::exists("/run/pressure-vessel", ec)) add("inside Steam's runtime container");
+    return s.empty() ? "none" : s;
+}
+
+liquidframes::fg::Device* engineFor(const std::string& uuid, bool performance, bool dual = false, bool present = false,
+                                     bool unfiltered = false) {
     std::lock_guard g(g_engineLock);
-    const std::string key = uuid + (performance ? ":perf" : ":quality") + (dual ? ":dual" : "") + (present ? ":present" : "");
+    const std::string key = uuid + (performance ? ":perf" : ":quality") + (dual ? ":dual" : "") + (present ? ":present" : "") +
+                            (unfiltered ? ":unfiltered" : "");
     if (!g_engine || *g_engineKey != key) {
         delete g_engine;
         g_engine = nullptr;
+        std::optional<UnfilteredGpuEnv> env;
+        if (unfiltered) env.emplace();
         g_engine = new liquidframes::fg::Device(
             liquidframes::fg::DeviceOptions{
                          .gpuUuid = uuid, .performance = performance, .interop = !dual, .hostImport = dual, .present = present,
@@ -285,6 +344,43 @@ liquidframes::fg::Device* engineFor(const std::string& uuid, bool performance, b
         log("frame generation engine on %s (%s mode)", g_engine->name().c_str(), performance ? "performance" : "quality");
     }
     return g_engine;
+}
+
+std::string visibleGpus(const InstanceData* inst) {
+    if (!inst || !inst->gipa || !inst->getProps) return "unknown";
+    auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(inst->gipa(inst->instance, "vkEnumeratePhysicalDevices"));
+    if (!enumerate) return "unknown";
+    uint32_t n = 0;
+    if (enumerate(inst->instance, &n, nullptr) != VK_SUCCESS) return "unknown";
+    std::vector<VkPhysicalDevice> pds(n);
+    enumerate(inst->instance, &n, pds.data());
+    std::string s;
+    for (uint32_t i = 0; i < n; ++i) {
+        VkPhysicalDeviceProperties p{};
+        inst->getProps(pds[i], &p);
+        if (!s.empty()) s += ", ";
+        s += p.deviceName;
+    }
+    return s.empty() ? "none" : s;
+}
+
+std::unordered_set<std::string>& unfilteredGpus() {
+    static auto* s = new std::unordered_set<std::string>;
+    return *s;
+}
+
+liquidframes::fg::Device* engineOnGpu(const std::string& uuid, bool performance, bool present, const InstanceData* inst) {
+    if (unfilteredGpus().count(uuid)) return engineFor(uuid, performance, true, present, true);
+    auto* engine = engineFor(uuid, performance, true, present);
+    if (hex(engine->deviceUuid()) == uuid) return engine;
+    log("the selected frame generation GPU isn't visible in this game; GPUs the game sees: %s; GPU selection settings: %s",
+        visibleGpus(inst).c_str(), gpuSelectionSettings().c_str());
+    engine = engineFor(uuid, performance, true, present, true);
+    if (hex(engine->deviceUuid()) == uuid) {
+        unfilteredGpus().insert(uuid);
+        log("found the selected frame generation GPU by ignoring the game's GPU selection settings");
+    }
+    return engine;
 }
 
 InstanceData* instanceOf(void* k) {
@@ -576,7 +672,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         }
         if (window) {
             try {
-                auto* engine = engineFor(profile.frameGenGpu, profile.performanceMode, true, true);
+                auto* engine = engineOnGpu(profile.frameGenGpu, profile.performanceMode, true, d->instance);
                 if (hex(engine->deviceUuid()) != profile.frameGenGpu)
                     throw std::runtime_error("the selected frame generation GPU was not found");
                 const uint32_t gen = uint32_t(std::clamp(profile.adaptive ? profile.maxMultiplier : profile.multiplier, 2, 8) - 1);
@@ -759,7 +855,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
             liquidframes::fg::Device* engine = nullptr;
             if (dual) {
                 try {
-                    engine = engineFor(want, profile.performanceMode, true);
+                    engine = engineOnGpu(want, profile.performanceMode, false, d->instance);
                     if (hex(engine->deviceUuid()) != want) {
                         problem = "the selected frame generation GPU was not found; using the game's GPU";
                         dual = false;

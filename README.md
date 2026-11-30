@@ -58,7 +58,7 @@ without the main window).
 - **Hotkey:** Shift+F10 by default; click the hotkey button and press your own combination.
 - **Graphics cards:** it shows the game's card, the frame generation card and the card your screens are
   plugged into, or the cards you tick yourself. Load, temperature and memory come from the AMD and
-  NVIDIA drivers; Intel cards report no load.
+  NVIDIA drivers.
 - **Limits:** the overlay is an X11 window, so it needs X11 or XWayland; on Wayland the hotkey works
   while a game's window has the keyboard, and it does not show inside gamescope. Latency is shown where
   the driver reports when frames reach the screen; otherwise the line reads "n/a".

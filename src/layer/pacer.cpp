@@ -12,7 +12,9 @@ namespace liquidframes::layer {
 namespace {
 constexpr size_t kIntervals = 12;
 constexpr double kOutlier = 4.0;
-constexpr size_t kGaps = 32;
+constexpr size_t kGaps = 120;
+constexpr double kHitch = 0.1;
+constexpr double kEven = 0.002;
 
 double median(std::vector<double> v) {
     if (v.empty()) return 0;
@@ -25,7 +27,9 @@ void Pacer::realFrame(double t) {
     if (lastReal_ >= 0) {
         const double dt = t - lastReal_;
         const double m = gameInterval();
+        hitch_ = m > 0 && dt > kHitch && dt > m * 3.0;
         if (m > 0 && (dt > m * kOutlier || dt < m / kOutlier)) intervals_.clear();
+        lastDt_ = dt;
         if (dt > 0) intervals_.push_back(dt);
         if (intervals_.size() > kIntervals) intervals_.pop_front();
     }
@@ -62,9 +66,35 @@ double Pacer::jitter() const {
     return std::sqrt(std::max(0.0, sq / n - mean * mean));
 }
 
+double Pacer::recentInterval() const {
+    const double m = gameInterval();
+    if (m <= 0 || lastDt_ <= 0) return m;
+    return std::clamp(lastDt_, m * 0.5, m * 2.0);
+}
+
+double Pacer::spread() const {
+    if (gaps_.size() < 8) return 0;
+    std::vector<double> g(gaps_.begin(), gaps_.end());
+    std::sort(g.begin(), g.end());
+    return g[g.size() * 9 / 10] - g[g.size() / 10];
+}
+
+double Pacer::evenShare() const {
+    if (gaps_.size() < 8) return 0;
+    const double m = median(std::vector<double>(gaps_.begin(), gaps_.end()));
+    size_t even = 0;
+    for (double g : gaps_) even += std::abs(g - m) <= kEven;
+    return double(even) / double(gaps_.size());
+}
+
 Pacer::Plan Pacer::plan(int waiting) {
     Plan p;
-    const double interval = gameInterval();
+    const double typical = gameInterval();
+    if (hitch_) {
+        phase_ = 0;
+        return p;
+    }
+    const double interval = cfg_.adaptive ? typical : recentInterval();
     const double perInterval = refresh() > 0 && interval > 0 ? interval / refresh() : 1.0;
     const int maxQueued = cfg_.batched ? std::max(cfg_.maxQueued, int(std::ceil(perInterval)) + 1) : cfg_.maxQueued;
     const uint32_t room = waiting < 0 ? cfg_.maxGenerated : uint32_t(std::max(0, maxQueued - waiting - 1));
@@ -80,7 +110,7 @@ Pacer::Plan Pacer::plan(int waiting) {
         p.times[0] = 0.5f;
         return p;
     }
-    if (cfg_.minBaseFps > 0 && 1.0 / interval < cfg_.minBaseFps) {
+    if (cfg_.minBaseFps > 0 && 1.0 / typical < cfg_.minBaseFps) {
         phase_ = 0;
         lastStep_ = 1;
         return p;

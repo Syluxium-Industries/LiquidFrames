@@ -18,6 +18,10 @@ OVERLAY
   load and more. Tick "Show the overlay over hooked games", choose what it shows, and press
   "Move and resize it on screen" to drag it where you want it. Shift+F10 turns it on and off.
 
+UPDATES
+  LiquidFrames checks once a day for a new version and shows what's new. In Settings choose "Ask me
+  first" or "Install automatically"; only files signed by Syluxium Industries are installed.
+
 REQUIREMENTS
   64-bit Linux with glibc 2.36 or newer and a Vulkan 1.2 driver or newer (Mesa RADV/ANV or NVIDIA).
 

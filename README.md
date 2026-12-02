@@ -15,9 +15,10 @@ is its own: nothing else to buy or install.
 - **Click to hook.** Press Start, click the game window, and frame generation switches on: no restart,
   no launch options. Steam launch options (`LIQUIDFRAMES=1 %command%`) work too.
 - **Syluxium Motion.** Coarse-to-fine motion estimation on the GPU (two-channel matching,
-  propagation, overlay detection) and motion-compensated interpolation at any point in time. About
-  1.3 ms per real frame at 720p, 2.0 ms at 1080p and 3.2 ms at 1440p on an RX 7700 XT; each extra
-  generated frame adds about 0.25-0.45 ms. Performance mode: about 1.35 ms at 1080p.
+  propagation, overlay detection) and motion-compensated interpolation at any point in time. HUDs and
+  menus stay in place during fast motion. About 1.75 ms per real frame at 720p, 2.3 ms at 1080p and
+  3.2 ms at 1440p on an RX 7700 XT; each extra generated frame adds about 0.15 ms at 1080p.
+  Performance mode: about 1.65 ms at 1080p.
 - **Adaptive mode.** Instead of a fixed 2×/3×, it fills the display's refresh rate at any fraction
   (2.5×, 3.2×…) and times each frame to when it's shown, using the display's real timing
   (`VK_EXT_present_timing`). A 30 fps game on a 75 Hz screen shows 75 fps with under 0.1 ms of
@@ -25,14 +26,19 @@ is its own: nothing else to buy or install.
 - **Dual-GPU.** The game renders on one GPU while another generates the frames. Any mix of AMD, NVIDIA
   and Intel should work; tested so far with AMD cards and with NVIDIA cards generating the frames. The
   second card is found even when your desktop or launch settings show the game only one card.
-- **Overlay.** A window over your game with the numbers you pick: frame rates, latency, frame pacing,
-  the load, temperature and memory of each graphics card in use, CPU, RAM, a clock and more. You choose
+- **Overlay.** A window over your game with the numbers you pick: frame rates, latency, frame pacing, how
+  many frames reach the screen on time, the load, temperature and memory of each graphics card in use,
+  CPU, RAM, a clock and more. You choose
   what it shows and in which order, give each line its own colour and label, pick the font and size, lay
   it out as a list, a single line or tiles, set its corners, border and background, and drag it where
   you want it. A hotkey turns it on and off. It is LiquidFrames' own window on top of the game: nothing
   is drawn into the game's picture, and clicks pass through it.
-- **Upscaling.** AMD FSR 1 with sharpening, integer, nearest and bilinear; the window goes fullscreen
-  when hooked.
+- **Upscaling.** AMD FSR 1 with sharpening (also for 10-bit and HDR pictures), integer, nearest and
+  bilinear; the window goes fullscreen when hooked. The app shows how each running game is upscaled:
+  by the game's own upscaler (XeSS, FSR or DLSS, when LiquidFrames can see it), by LiquidFrames, or not at
+  all.
+- **Updates.** LiquidFrames checks once a day for a new version and shows what's new; new versions can be
+  installed from the app, and only files signed by Syluxium Industries are accepted.
 - **Per-game profiles**, HDR and 10-bit output, Vulkan/DXVK/VKD3D-Proton games, Steam's container,
   no root needed.
 

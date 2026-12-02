@@ -6,24 +6,24 @@ set(FFX_DIR ${CMAKE_SOURCE_DIR}/third_party/ffx-fsr1)
 set(SPV_OUT ${CMAKE_CURRENT_BINARY_DIR}/spv)
 file(MAKE_DIRECTORY ${SPV_OUT})
 set(EMBEDDED)
-foreach(name fsr_easu fsr_rcas)
-    set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.comp)
-    string(REPLACE "_" ";" parts ${name})
-    list(GET parts 1 stage)
-    string(SUBSTRING ${stage} 0 1 first)
-    string(TOUPPER ${first} first)
-    string(SUBSTRING ${stage} 1 -1 rest)
+foreach(spec "fsr_easu;fsr_easu;;kFsrEasuSpv" "fsr_rcas;fsr_rcas;;kFsrRcasSpv"
+             "fsr_rcas10;fsr_rcas;-DRCAS_FMT=rgb10_a2;kFsrRcas10Spv" "fsr_rcas16;fsr_rcas;-DRCAS_FMT=rgba16f;kFsrRcas16Spv")
+    list(GET spec 0 name)
+    list(GET spec 1 source)
+    list(GET spec 2 flags)
+    list(GET spec 3 sym)
+    set(src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${source}.comp)
     add_custom_command(
         OUTPUT ${SPV_OUT}/${name}_spv.hpp
-        COMMAND ${LIQUIDFRAMES_GLSLC} --target-env=vulkan1.1 -O -I ${FFX_DIR} ${src} -o ${SPV_OUT}/${name}.spv
+        COMMAND ${LIQUIDFRAMES_GLSLC} --target-env=vulkan1.1 -O ${flags} -I ${FFX_DIR} ${src} -o ${SPV_OUT}/${name}.spv
         COMMAND ${CMAKE_COMMAND} -DIN=${SPV_OUT}/${name}.spv -DOUT=${SPV_OUT}/${name}_spv.hpp
-                -DNAME=kFsr${first}${rest}Spv -P ${CMAKE_SOURCE_DIR}/cmake/EmbedSpirv.cmake
+                -DNAME=${sym} -P ${CMAKE_SOURCE_DIR}/cmake/EmbedSpirv.cmake
         DEPENDS ${src} ${FFX_DIR}/ffx_a.h ${FFX_DIR}/ffx_fsr1.h ${CMAKE_SOURCE_DIR}/cmake/EmbedSpirv.cmake
         COMMENT "Compiling ${name}.comp")
     list(APPEND EMBEDDED ${SPV_OUT}/${name}_spv.hpp)
 endforeach()
 
-add_library(VkLayer_liquidframes SHARED layer.cpp fg_swapchain.cpp pacer.cpp scaler.cpp dual_swapchain.cpp remote_swapchain.cpp
+add_library(VkLayer_liquidframes SHARED layer.cpp upscaler_detect.cpp fg_swapchain.cpp pacer.cpp scaler.cpp dual_swapchain.cpp remote_swapchain.cpp game_data.cpp
     surface_hooks.cpp ${EMBEDDED})
 target_include_directories(VkLayer_liquidframes PRIVATE ${SPV_OUT} ${FFX_DIR})
 target_link_libraries(VkLayer_liquidframes PRIVATE liquidframes-common liquidframes-framegen Vulkan::Headers)

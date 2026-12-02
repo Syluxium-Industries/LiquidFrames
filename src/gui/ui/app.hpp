@@ -10,6 +10,8 @@
 #include "dbus.hpp"
 #include "gpu/gpu.hpp"
 #include "overlay/overlay.hpp"
+#include "update/installer.hpp"
+#include "update/update_check.hpp"
 
 #include <chrono>
 #include <memory>
@@ -52,6 +54,7 @@ public:
     ~App();
 
     void frame();
+    bool quitRequested() const { return quit_; }
     int idleRedrawMs() const;
     void saveNow();
 
@@ -69,6 +72,9 @@ private:
     void gpusPage();
     void overlayPage();
     void settingsPage();
+    void updateNotice();
+    void updateDialog();
+    void autoUpdate();
     void runningGames();
     void newProfilePopup();
 
@@ -89,6 +95,12 @@ private:
     gui::Window* window_;
     dbus::Connection bus_;
     std::unique_ptr<WindowProbe> probe_;
+    std::unique_ptr<update::Checker> updates_;
+    bool updateHidden_ = false;
+    std::unique_ptr<update::Installer> installer_;
+    bool updateOpen_ = false;
+    bool autoStarted_ = false;
+    bool quit_ = false;
 
     Config config_;
     std::vector<GpuInfo> gpus_;

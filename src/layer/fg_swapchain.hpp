@@ -21,6 +21,8 @@
 
 namespace liquidframes::layer {
 
+void presentStep(const char* step);
+
 #define LIQUIDFRAMES_GAME_DEVICE_FNS(X)   \
     X(vkCreateCommandPool)          \
     X(vkDestroyCommandPool)         \
@@ -109,6 +111,7 @@ struct FgSwapchainStats {
     uint64_t frames = 0;
     uint64_t generatedShown = 0;
     double gameMs = 0, refreshMs = 0, step = 0, correction = 1, jitterMs = 0;
+    double spreadMs = 0, evenShare = 0;
     int waiting = -1;
     double latencyMs = 0;
     double startLatencyMs = 0;

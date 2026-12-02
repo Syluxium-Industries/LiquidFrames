@@ -403,6 +403,8 @@ FgSwapchainStats RemoteSwapchain::pacingStats() {
     st.step = pacer_.step();
     st.correction = pacer_.correction();
     st.jitterMs = pacer_.jitter() * 1e3;
+    st.spreadMs = pacer_.spread() * 1e3;
+    st.evenShare = pacer_.evenShare();
     st.waiting = waiting_.load();
     st.latencyMs = latencies_.empty() ? 0 : latencySum_ / double(latencies_.size()) * 1e3;
     return st;

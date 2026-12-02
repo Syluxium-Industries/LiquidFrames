@@ -28,9 +28,11 @@ public:
 
     VkExtent2D gameExtent() const { return gameExtent_; }
     VkExtent2D realExtent() const { return realExtent_; }
+    ScalingMode mode() const { return mode_; }
 
 private:
     void cleanup();
+    void dump(VkQueue queue, uint32_t index);
     void createFsr();
     void ensurePool(uint32_t family);
     VkImage makeImage(VkExtent2D e, VkFormat f, VkImageUsageFlags usage, VkImageCreateFlags flags,
@@ -44,7 +46,9 @@ private:
     ScalingMode mode_;
     double sharpness_;
     bool bgra_ = false;
-    bool eightBit_ = false;
+    VkFormat rcasFormat_ = VK_FORMAT_UNDEFINED;
+    uint64_t frames_ = 0;
+    bool swapRB_ = false;
 
     std::vector<VkImage> realImages_;
     std::vector<VkImage> gameImages_;

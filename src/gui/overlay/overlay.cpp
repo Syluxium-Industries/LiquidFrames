@@ -682,6 +682,7 @@ struct Overlay::Impl {
             else if (id == "frame_time") { label = "Frame"; value = shownFps > 0 ? fmt("%.1f ms", 1000.0 / shownFps) : "n/a"; }
             else if (id == "latency") { label = "Latency"; value = st.latencyMs > 0 ? fmt("%.0f ms", st.latencyMs) : "n/a"; }
             else if (id == "jitter") { label = "Pacing"; value = fmt("%.2f ms", st.jitterMs); }
+            else if (id == "even") { label = "On time"; value = st.evenShare > 0 ? fmt("%.0f%%", st.evenShare * 100.0) : "n/a"; }
             else if (id == "cpu_load") { label = "CPU"; value = fmt("%d%%", metrics.cpuLoad()); }
             else if (id == "ram") { label = "RAM"; value = fmt("%.1f/%.1f GiB", metrics.ramUsedGiB(), metrics.ramTotalGiB()); }
             else if (id == "resolution") { label = "Size"; value = fmt("%ux%u", st.width, st.height); }
@@ -777,6 +778,7 @@ struct Overlay::Impl {
             sample.outputFps = 120;
             sample.latencyMs = 18;
             sample.jitterMs = 0.12;
+            sample.evenShare = 0.97;
             status = sample;
         }
         if (!status) {

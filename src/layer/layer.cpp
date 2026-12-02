@@ -7,7 +7,9 @@
 #include "common/paths.hpp"
 #include "common/reported_gpu.hpp"
 #include "framegen/engine.hpp"
+#include "layer/upscaler_detect.hpp"
 #include "layer/fg_swapchain.hpp"
+#include "layer/game_data.hpp"
 #include "layer/scaler.hpp"
 #include "layer/dual_swapchain.hpp"
 #include "layer/remote_swapchain.hpp"
@@ -37,6 +39,11 @@
 
 #define LIQUIDFRAMES_EXPORT extern "C" __attribute__((visibility("default")))
 
+namespace liquidframes::layer {
+std::atomic<const char*> g_presentStep{"idle"};
+void presentStep(const char* step) { g_presentStep.store(step, std::memory_order_relaxed); }
+}
+
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -54,8 +61,18 @@ void keep(const char* line) {
     static std::mutex lock;
     static int kept = 0;
     static FILE* file = nullptr;
-    if (!*line || *line == ' ' || (*line >= '0' && *line <= '9')) return;
+    if (!*line) return;
     std::lock_guard g(lock);
+    static Clock::time_point lastStats{};
+    static bool statsOpen = false;
+    if (*line == ' ' || (*line >= '0' && *line <= '9')) {
+        const auto now = Clock::now();
+        if (*line != ' ') {
+            statsOpen = now - lastStats >= std::chrono::seconds(10);
+            if (statsOpen) lastStats = now;
+        }
+        if (!statsOpen) return;
+    }
     if (kept >= 400) return;
     if (!file) {
         std::error_code ec;
@@ -99,8 +116,80 @@ struct Session {
     VkExtent2D extent{};
     std::string gameGpu;
     std::string frameGenGpu;
+    uint32_t upscalers = liquidframes::layer::kUpscalerNone;
+    uint32_t builtIn = liquidframes::layer::kUpscalerNone;
+    uint64_t upscalerPolls = 0;
+    std::string ourScaling;
+    bool gameRoute = false;
+    uint32_t gameSource = 0;
+    uint64_t gameFrameId = 0;
+    Clock::time_point gameSeen{};
+    std::string route;
 };
 Session g_session;
+
+std::string upscalingRoute(const Session& s) {
+    if (s.gameRoute) {
+        static const char* names[] = {"upscaler", "FSR", "XeSS", "DLSS"};
+        return std::string("Game's ") + names[s.gameSource < 4 ? s.gameSource : 0] + " in use, data shared";
+    }
+    if (s.upscalers) return liquidframes::layer::describeUpscalers(s.upscalers) + " available (on or off unknown)";
+    if (s.builtIn) return liquidframes::layer::describeUpscalers(s.builtIn) + " built in (on or off unknown)";
+    if (!s.ourScaling.empty()) return "LiquidFrames " + s.ourScaling;
+    return "";
+}
+
+void noteGameData(Session& s, const liquidframes::layer::GameDataBlock& b) {
+    if (b.frameId == s.gameFrameId) return;
+    s.gameFrameId = b.frameId;
+    s.gameSeen = Clock::now();
+    s.gameSource = b.source;
+    s.gameRoute = true;
+}
+
+void updateRoute(Session& s) {
+    if (s.gameRoute && Clock::now() - s.gameSeen > std::chrono::seconds(3)) s.gameRoute = false;
+    const std::string now = upscalingRoute(s);
+    if (now == s.route) return;
+    s.route = now;
+    log("upscaling route: %s", now.empty() ? "none (the game renders at full size)" : now.c_str());
+}
+
+struct BuiltInScan {
+    std::thread thread;
+    std::atomic<bool> done{false};
+    std::atomic<uint32_t> found{0};
+    void start() {
+        static std::once_flag once;
+        std::call_once(once, [this] {
+            thread = std::thread([this] {
+                found = liquidframes::layer::builtInUpscalers(liquidframes::layer::gameExecutable());
+                done = true;
+            });
+        });
+    }
+    ~BuiltInScan() {
+        if (thread.joinable()) thread.join();
+    }
+};
+BuiltInScan g_builtInScan;
+
+void watchUpscalers(Session& s) {
+    g_builtInScan.start();
+    if (g_builtInScan.done && !s.builtIn && g_builtInScan.found) {
+        s.builtIn = g_builtInScan.found;
+        log("the game has %s built in (whether it is switched on cannot be seen from outside the game)",
+            liquidframes::layer::describeUpscalers(s.builtIn).c_str());
+    }
+    updateRoute(s);
+    if (s.upscalerPolls++ % 300 != 0) return;
+    const uint32_t now = liquidframes::layer::loadedUpscalers();
+    if (now == s.upscalers) return;
+    s.upscalers = now;
+    log("upscalers the game has loaded: %s; %s", liquidframes::layer::describeUpscalers(now).c_str(),
+        now ? "the game offers its own upscaler; whether it is on is only known when a LiquidFrames helper reports it"
+            : "LiquidFrames upscaling is used when the game renders below the window size");
+}
 
 void applyProfile(Session& s, const std::string& request) {
     std::string err;
@@ -133,7 +222,8 @@ void ensureSession() {
     }
 }
 
-void writeStatusLocked(Session& s, double fps = 0, double outFps = 0, double latencyMs = 0, double jitterMs = 0) {
+void writeStatusLocked(Session& s, double fps = 0, double outFps = 0, double latencyMs = 0, double jitterMs = 0,
+                       double spreadMs = 0, double evenShare = 0) {
     liquidframes::ipc::LayerStatus st;
     st.pid = s.pid;
     st.process = s.process;
@@ -145,9 +235,12 @@ void writeStatusLocked(Session& s, double fps = 0, double outFps = 0, double lat
     st.outputFps = outFps;
     st.latencyMs = latencyMs;
     st.jitterMs = jitterMs;
+    st.spreadMs = spreadMs;
+    st.evenShare = evenShare;
     st.note = s.note;
     st.gameGpu = s.gameGpu;
     st.frameGenGpu = s.active ? s.frameGenGpu : "";
+    st.upscaling = s.route;
     liquidframes::ipc::writeStatus(st);
     s.registered = true;
 }
@@ -232,6 +325,10 @@ struct DeviceData {
     std::unordered_map<VkSwapchainKHR, std::unique_ptr<liquidframes::layer::Generator>> fg;
     std::unordered_map<VkSwapchainKHR, std::unique_ptr<liquidframes::layer::Scaler>> scalers;
     std::unordered_map<VkSwapchainKHR, std::unique_ptr<liquidframes::layer::RemoteSwapchain>> remotes;
+    std::unique_ptr<liquidframes::layer::GameData> gameData;
+    uint64_t gameDataPresents = 0;
+    int gameDataDumps = 0;
+    bool gameDataLogged = false;
     PFN_vkGetSwapchainImagesKHR nextGetSwapchainImages;
     PFN_vkAcquireNextImageKHR acquireNext;
     PFN_vkAcquireNextImage2KHR acquireNext2;
@@ -795,14 +892,21 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         pacing.timing = false;
     }
     std::string problem;
+    {
+        std::lock_guard g(g_lock);
+        g_session.ourScaling.clear();
+    }
     if (scaling) {
         try {
             auto sc = std::make_unique<liquidframes::layer::Scaler>(*d->game, *out, *ci, realExtent, profile.scaling,
                                                               profile.sharpness);
             std::lock_guard g(g_lock);
             d->scalers[*out] = std::move(sc);
-            log("upscaling %ux%u -> %ux%u (%s)", ci->imageExtent.width, ci->imageExtent.height, realExtent.width,
-                realExtent.height, std::string(liquidframes::toString(profile.scaling)).c_str());
+            const auto used = d->scalers[*out]->mode();
+            g_session.ourScaling = std::string(liquidframes::displayName(used));
+            log("upscaling %ux%u -> %ux%u (%s%s)", ci->imageExtent.width, ci->imageExtent.height, realExtent.width,
+                realExtent.height, std::string(liquidframes::toString(used)).c_str(),
+                used != profile.scaling ? ", FSR 1 is not available for this picture format" : "");
         } catch (const std::exception& e) {
             problem = std::string("upscaling could not start: ") + e.what();
             log("%s", problem.c_str());
@@ -929,7 +1033,64 @@ VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR s
     d->destroySwapchain(device, swapchain, alloc);
 }
 
+std::atomic<int64_t> g_presentEnter{0}, g_presentExit{0};
+
+int64_t nowNs() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
+
+struct Watchdog {
+    std::thread thread;
+    std::atomic<bool> stop{false};
+    void start() {
+        static std::once_flag once;
+        std::call_once(once, [this] {
+            thread = std::thread([this] {
+                bool stuck = false, idle = false;
+                int ticks = 0;
+                while (!stop) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    if (++ticks % 10) continue;
+                    const int64_t now = nowNs(), enter = g_presentEnter, exit = g_presentExit;
+                    if (enter && now - enter > 3'000'000'000ll) {
+                        if (!stuck) log("watchdog: a frame has been inside LiquidFrames for %.1f s, at: %s", double(now - enter) * 1e-9,
+                                        liquidframes::layer::g_presentStep.load());
+                        stuck = true;
+                    } else if (stuck && !enter) {
+                        log("watchdog: the stuck frame left LiquidFrames");
+                        stuck = false;
+                    }
+                    if (!enter && exit && now - exit > 5'000'000'000ll) {
+                        if (!idle) log("watchdog: the game has sent no frame for 5 s; LiquidFrames is not holding one");
+                        idle = true;
+                    } else if (idle && now - exit < 2'000'000'000ll) {
+                        log("watchdog: the game is sending frames again");
+                        idle = false;
+                    }
+                }
+            });
+        });
+    }
+    ~Watchdog() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+    }
+};
+Watchdog g_watchdog;
+
+struct PresentScope {
+    PresentScope() {
+        g_presentEnter = nowNs();
+        liquidframes::layer::presentStep("waiting for the queue lock");
+        g_watchdog.start();
+    }
+    ~PresentScope() {
+        g_presentExit = nowNs();
+        g_presentEnter = 0;
+        liquidframes::layer::presentStep("idle");
+    }
+};
+
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* info) {
+    PresentScope presentScope;
     DeviceData* d;
     {
         std::lock_guard g(g_lock);
@@ -939,6 +1100,18 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
     if (!d)
         return VK_ERROR_DEVICE_LOST;
     std::lock_guard queueGuard(queueLock(queue));
+    liquidframes::layer::presentStep("starting");
+    watchUpscalers(g_session);
+
+    liquidframes::layer::GameDataBlock gb{};
+    [[maybe_unused]] bool haveGameData = false;
+    if (d->game) {
+        if (!d->gameData) d->gameData = std::make_unique<liquidframes::layer::GameData>(d->device);
+        if (d->gameData->snapshot(gb)) {
+            haveGameData = true;
+            noteGameData(g_session, gb);
+        }
+    }
 
     if (info->swapchainCount == 1) {
         liquidframes::layer::RemoteSwapchain* remote = nullptr;
@@ -979,13 +1152,13 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                         if (verbose()) {
                             log("%.1f fps (game), %.1f fps shown (on the frame generation GPU)", fps, outFps);
                             const auto st = remote->pacingStats();
-                            log("  pacing: game %.2f ms, refresh %.2f ms, step %.3f (x%.2f), %d presents waiting, display jitter %.2f ms",
-                                st.gameMs, st.refreshMs, st.step, st.correction, st.waiting, st.jitterMs);
+                            log("  pacing: game %.2f ms, refresh %.2f ms, step %.3f (x%.2f), %d presents waiting, display jitter %.2f ms, spread %.2f ms, %.0f%% within 2 ms",
+                                st.gameMs, st.refreshMs, st.step, st.correction, st.waiting, st.jitterMs, st.spreadMs, st.evenShare * 100.0);
                         }
                         if (active) {
                             const auto st = remote->pacingStats();
                             std::lock_guard sg(g_session.lock);
-                            writeStatusLocked(g_session, fps, outFps, st.latencyMs, st.jitterMs);
+                            writeStatusLocked(g_session, fps, outFps, st.latencyMs, st.jitterMs, st.spreadMs, st.evenShare);
                         }
                         sc.frames = 0;
                         sc.windowStart = now;
@@ -1054,13 +1227,14 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                     log("%.1f fps (game), %.1f fps shown, %ux%u", fps, outFps, sc.extent.width, sc.extent.height);
                     if (fgs && fgs->stats().refreshMs > 0) {
                         const auto& st = fgs->stats();
-                        log("  pacing: game %.2f ms, refresh %.2f ms, step %.3f (x%.2f), %d presents waiting, display jitter %.2f ms, latency %.1f ms, from frame start %.1f ms",
-                            st.gameMs, st.refreshMs, st.step, st.correction, st.waiting, st.jitterMs, st.latencyMs, st.startLatencyMs);
+                        log("  pacing: game %.2f ms, refresh %.2f ms, step %.3f (x%.2f), %d presents waiting, display jitter %.2f ms, spread %.2f ms, %.0f%% within 2 ms, latency %.1f ms, from frame start %.1f ms",
+                            st.gameMs, st.refreshMs, st.step, st.correction, st.waiting, st.jitterMs, st.spreadMs, st.evenShare * 100.0, st.latencyMs, st.startLatencyMs);
                     }
                 }
                 if (active) {
                     std::lock_guard sg(g_session.lock);
-                    writeStatusLocked(g_session, fps, outFps, fgs ? fgs->stats().latencyMs : 0, fgs ? fgs->stats().jitterMs : 0);
+                    writeStatusLocked(g_session, fps, outFps, fgs ? fgs->stats().latencyMs : 0, fgs ? fgs->stats().jitterMs : 0,
+                                      fgs ? fgs->stats().spreadMs : 0, fgs ? fgs->stats().evenShare : 0);
                 }
                 sc.frames = 0;
                 sc.windowStart = now;

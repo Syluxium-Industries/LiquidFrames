@@ -105,6 +105,8 @@ enum class HookMode { Click, Launch };
 struct Config {
     HookMode hookMode = HookMode::Click;
     int hookDelaySeconds = 10;
+    bool updateCheck = true;
+    bool updateAuto = false;
     Profile defaults{.name = "Default"};
     std::vector<Profile> games;
     OverlayConfig overlay;

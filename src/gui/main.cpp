@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
             auto last = std::chrono::steady_clock::now();
             auto lastDraw = last;
             int extraFrames = 2;
-            while (window.pump()) {
+            while (window.pump() && !app.quitRequested()) {
                 if (app.tickOverlay()) window.markDirty();
                 const auto now = std::chrono::steady_clock::now();
                 const bool timer = now - lastDraw >= std::chrono::milliseconds(app.idleRedrawMs());

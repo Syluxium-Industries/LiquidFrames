@@ -422,6 +422,8 @@ VkResult DualGpuSwapchain::present(VkQueue queue, uint32_t family, const VkPrese
     stats_.step = pacer_.step();
     stats_.correction = pacer_.correction();
     stats_.jitterMs = pacer_.jitter() * 1e3;
+    stats_.spreadMs = pacer_.spread() * 1e3;
+    stats_.evenShare = pacer_.evenShare();
     stats_.waiting = timing_->waiting();
     stats_.latencyMs = timing_->latencyMs();
     stats_.startLatencyMs = timing_->startLatencyMs();

@@ -160,6 +160,7 @@ const std::vector<OverlayItem>& overlayItems() {
         {"frame_time", "Frame time", "Milliseconds between shown frames"},
         {"latency", "Latency", "From the game handing over a frame to it being shown"},
         {"jitter", "Frame pacing", "How unevenly frames reach the screen, in milliseconds"},
+        {"even", "On time", "Share of frames that reach the screen within 2 ms of the usual spacing"},
         {"gpu_load", "GPU load", "How busy each card in use is: the game's and the frame generation card"},
         {"gpu_temp", "GPU temperature", "Temperature of each card in use"},
         {"gpu_vram", "GPU memory", "Video memory in use on each card in use"},
@@ -200,6 +201,8 @@ Config loadConfig(const std::filesystem::path& file, std::string* error) {
         cfg.hookMode = toml::find_or<std::string>(root, "hook_mode", "click") == "launch" ? HookMode::Launch
                                                                                           : HookMode::Click;
         cfg.hookDelaySeconds = std::clamp(toml::find_or<int>(root, "hook_delay", 10), 1, 60);
+        cfg.updateCheck = toml::find_or<bool>(root, "update_check", true);
+        cfg.updateAuto = toml::find_or<std::string>(root, "update_mode", "manual") == "auto";
         if (root.contains("overlay") && root.at("overlay").is_table()) {
             const auto& o = root.at("overlay");
             OverlayConfig& v = cfg.overlay;
@@ -262,6 +265,8 @@ bool saveConfig(const Config& cfg, const std::filesystem::path& file, std::strin
     root["version"] = 1;
     root["hook_mode"] = std::string(cfg.hookMode == HookMode::Launch ? "launch" : "click");
     root["hook_delay"] = cfg.hookDelaySeconds;
+    root["update_check"] = cfg.updateCheck;
+    root["update_mode"] = std::string(cfg.updateAuto ? "auto" : "manual");
     {
         toml::ordered_value o(toml::ordered_table{});
         const OverlayConfig& v = cfg.overlay;

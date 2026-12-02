@@ -192,9 +192,113 @@ App::App(gui::Window* window) : window_(window) {
     std::snprintf(overlayText_, sizeof overlayText_, "%s", config_.overlay.customText.c_str());
     overlayPickCards_ = !config_.overlay.cards.empty();
     overlay_.configure(config_.overlay, gpus_);
+#if defined(__aarch64__)
+    constexpr bool arm = true;
+#else
+    constexpr bool arm = false;
+#endif
+    updates_ = std::make_unique<update::Checker>(LIQUIDFRAMES_VERSION, LIQUIDFRAMES_REV, arm);
+    installer_ = std::make_unique<update::Installer>();
+    if (config_.updateCheck) updates_->start(false);
 }
 
 App::~App() { saveNow(); }
+
+void App::autoUpdate() {
+    if (!config_.updateAuto || autoStarted_ || !updates_ || updates_->state() != update::State::Available) return;
+    const update::Latest l = updates_->latest();
+    if (!installer_->canInstall(l)) return;
+    autoStarted_ = true;
+    installer_->start(l);
+}
+
+void App::updateNotice() {
+    if (!updates_) return;
+    const bool done = installer_->state() == update::InstallState::Done;
+    if (!done && (updateHidden_ || updates_->state() != update::State::Available)) return;
+    const char* text = done ? "Update installed. Click to restart LiquidFrames"
+                            : "An update is available. Click to see the changes and install";
+    const float s = scale();
+    const ImVec2 pad(14 * s, 7 * s);
+    const ImVec2 size(ImGui::CalcTextSize(text).x + pad.x * 2, ImGui::GetFontSize() + pad.y * 2);
+    const ImVec2 keep = ImGui::GetCursorPos();
+    ImGui::SetCursorPos(ImVec2(keep.x + ImGui::GetContentRegionAvail().x - size.x, keep.y));
+    ImGui::PushStyleColor(ImGuiCol_Button, col::rgb(0x0e7490));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col::rgb(0x0891b2));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, col::rgb(0x155e75));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, size.y * 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad);
+    if (ImGui::Button(text, size)) updateOpen_ = true;
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(3);
+    ImGui::SetCursorPos(ImVec2(keep.x, keep.y + size.y + 8 * s));
+}
+
+void App::updateDialog() {
+    if (updateOpen_) {
+        ImGui::OpenPopup("LiquidFrames update");
+        updateOpen_ = false;
+    }
+    const float s = scale();
+    ImGui::SetNextWindowSize(ImVec2(620 * s, 520 * s), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("LiquidFrames update", nullptr, ImGuiWindowFlags_NoSavedSettings)) return;
+    const update::Latest l = updates_->latest();
+    const update::InstallState st = installer_->state();
+    textBold(("LiquidFrames " + l.version + (l.title.empty() ? "" : ": " + l.title)).c_str());
+    hint(("You have LiquidFrames " LIQUIDFRAMES_VERSION ". " + l.summary).c_str());
+    const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + 24 * s;
+    ImGui::BeginChild("##changes", ImVec2(0, -footer), ImGuiChildFlags_Borders);
+    if (l.newer.empty()) hint("The files of this version were re-issued with fixes.");
+    for (const auto& r : l.newer) {
+        textBold(("LiquidFrames " + r.version + (r.date.empty() ? "" : "  (" + r.date + ")")).c_str());
+        if (!r.title.empty()) hint(r.title.c_str());
+        auto list = [](const char* name, const std::vector<std::string>& items) {
+            if (items.empty()) return;
+            ImGui::TextUnformatted(name);
+            for (const auto& i : items) {
+                ImGui::Bullet();
+                ImGui::TextWrapped("%s", i.c_str());
+            }
+        };
+        list("New", r.added);
+        list("Improved", r.improved);
+        list("Fixed", r.fixed);
+        list("Notes", r.notes);
+        ImGui::Dummy(ImVec2(0, 6 * s));
+    }
+    ImGui::EndChild();
+    std::string why;
+    const bool can = installer_->canInstall(l, &why);
+    switch (st) {
+        case update::InstallState::Downloading:
+            ImGui::ProgressBar(float(installer_->progress()), ImVec2(-1, 0), "Downloading");
+            break;
+        case update::InstallState::Verifying: ImGui::ProgressBar(1.0f, ImVec2(-1, 0), "Checking the signature"); break;
+        case update::InstallState::Installing: ImGui::ProgressBar(1.0f, ImVec2(-1, 0), "Installing"); break;
+        case update::InstallState::Done:
+            hint(("LiquidFrames " + installer_->installedVersion() + " is installed. Your settings are kept.").c_str());
+            if (primaryButton("Restart now")) {
+                if (installer_->relaunch()) quit_ = true;
+            }
+            ImGui::SameLine();
+            if (button("Later")) ImGui::CloseCurrentPopup();
+            break;
+        default:
+            if (st == update::InstallState::Failed) hint(("The update did not install: " + installer_->error() + ".").c_str());
+            else if (!can) hint(("In-app install is not possible here: " + why + ".").c_str());
+            else hint(("Installs the " + std::string(update::detectInstallation().describe()) + " version in place; your settings are kept.").c_str());
+            if (can && primaryButton(st == update::InstallState::Failed ? "Try again" : "Install")) installer_->start(l);
+            if (can) ImGui::SameLine();
+            if (button("Download page")) openExternal(l.download);
+            ImGui::SameLine();
+            if (button("Not now")) {
+                updateHidden_ = true;
+                ImGui::CloseCurrentPopup();
+            }
+            break;
+    }
+    ImGui::EndPopup();
+}
 
 void App::refreshGpus() {
     gpuError_.clear();
@@ -237,6 +341,12 @@ void App::saveNow() {
 
 int App::idleRedrawMs() const {
     if (countdown_ > 0 || probing_ || savePending_) return 100;
+    if (installer_) {
+        const auto st = installer_->state();
+        if (st == update::InstallState::Downloading || st == update::InstallState::Verifying ||
+            st == update::InstallState::Installing)
+            return 100;
+    }
     return page_ == 0 ? 1000 : 2000;
 }
 
@@ -357,6 +467,7 @@ void App::applyFullscreen(int windowPid, const std::string& process, bool on) {
 void App::frame() {
     const auto now = Clock::now();
     if (savePending_ && now >= saveAt_) saveNow();
+    autoUpdate();
     probe_->tick();
     if (countdown_ > 0 && now >= nextTick_) {
         if (--countdown_ > 0) {
@@ -457,6 +568,8 @@ void App::statusBar() {
 }
 
 void App::homePage() {
+    updateNotice();
+    updateDialog();
     const float s = scale();
     beginHero("##hero");
     const float orb = 160;
@@ -616,13 +729,14 @@ void App::runningGames() {
     if (running_.empty()) {
         hint("No games with LiquidFrames are running yet. Vulkan, DXVK and VKD3D-Proton games pick it up when they "
              "start, once click to hook is set up.");
-    } else if (ImGui::BeginTable("##run", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit |
+    } else if (ImGui::BeginTable("##run", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit |
                                                  ImGuiTableFlags_PadOuterX)) {
         ImGui::TableSetupColumn("Program", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("PID");
         ImGui::TableSetupColumn("Size");
         ImGui::TableSetupColumn("State");
         ImGui::TableSetupColumn("FPS");
+        ImGui::TableSetupColumn("Upscaling");
         ImGui::TableSetupColumn("");
         ImGui::TableHeadersRow();
         for (const auto& l : running_) {
@@ -649,6 +763,17 @@ void App::runningGames() {
                 if (l.outputFps > l.fps * 1.2) ImGui::Text("%.0f -> %.0f", l.fps, l.outputFps);
                 else ImGui::Text("%.0f", l.fps);
                 tooltip("Game frames per second -> frames shown, including generated frames");
+            } else {
+                ImGui::TextDisabled("-");
+            }
+            ImGui::TableNextColumn();
+            if (!l.upscaling.empty()) {
+                ImGui::TextUnformatted(l.upscaling.c_str());
+                tooltip(l.upscaling.find("in use") != std::string::npos
+                            ? "The game upscales with its own upscaler and shares its data with LiquidFrames"
+                        : l.upscaling.find("unknown") != std::string::npos
+                            ? "The game has this upscaler; LiquidFrames cannot see from outside whether it is switched on"
+                            : "The game renders below the window size, so LiquidFrames upscales it");
             } else {
                 ImGui::TextDisabled("-");
             }
@@ -1345,6 +1470,40 @@ void App::settingsPage() {
     }
     endCard();
 
+    beginCard("##updates", "Updates");
+    hint("Once a day LiquidFrames asks liquidframes.syluxium.com for a small file that lists the newest version and "
+         "its changes. The request sends nothing about you or your computer. Updates are only installed when they "
+         "carry Syluxium Industries' signature, and your settings are kept.");
+    if (ImGui::Checkbox("Check for updates", &config_.updateCheck)) {
+        edited();
+        if (config_.updateCheck && updates_) updates_->start(false);
+    }
+    ImGui::BeginDisabled(!config_.updateCheck);
+    int updMode = config_.updateAuto ? 1 : 0;
+    if (ImGui::RadioButton("Ask me first: show a notice, I click Install", &updMode, 0)) { config_.updateAuto = false; edited(); }
+    if (ImGui::RadioButton("Install updates automatically, then offer a restart", &updMode, 1)) { config_.updateAuto = true; edited(); }
+    ImGui::EndDisabled();
+    {
+        const auto in = update::detectInstallation();
+        hint(in.selfUpdatable() ? ("This copy: " + std::string(in.describe()) + " (" + in.target.string() + ").").c_str()
+                                : ("This copy (" + std::string(in.describe()) + ") cannot update itself; new versions come from the download page.").c_str());
+    }
+    ImGui::SameLine();
+    const bool checking = updates_ && updates_->state() == update::State::Checking;
+    if (button(checking ? "Checking..." : "Check now", updates_ && !checking)) {
+        updateHidden_ = false;
+        updates_->start(true);
+    }
+    if (updates_) {
+        switch (updates_->state()) {
+            case update::State::UpToDate: hint("You have the newest version."); break;
+            case update::State::Available: hint(("LiquidFrames " + updates_->latest().version + " is available; see Home.").c_str()); break;
+            case update::State::Failed: hint(("Could not check: " + updates_->error() + ".").c_str()); break;
+            default: break;
+        }
+    }
+    endCard();
+
     beginCard("##report", "Report a problem");
     hint("Makes a short text file for bug reports: versions, graphics cards and drivers, your LiquidFrames settings and "
          "its recent messages. No user name, no files, no game data. For a problem with a game, start that game with "
@@ -1374,7 +1533,8 @@ void App::settingsPage() {
     textBold("LiquidFrames " LIQUIDFRAMES_VERSION);
     hint("Copyright (c) 2026 Syluxium Industries. Free software under the GNU AGPL-3.0-or-later.");
     hint("Frame generation: Syluxium Motion, our own engine (open source, MIT License).");
-    hint("Components under the MIT License: Syluxium Motion, AMD FidelityFX Super Resolution 1, Dear ImGui, toml11, Vulkan-Headers. "
+    hint("Components under the MIT License: Syluxium Motion, AMD FidelityFX Super Resolution 1, Dear ImGui, toml11, Vulkan-Headers; "
+         "Monocypher under CC0-1.0. "
          "Their licences are in THIRD_PARTY_NOTICES.md.");
     ImGui::Dummy(ImVec2(0, 4));
     if (button("     Support LiquidFrames")) openExternal("https://liquidframes.syluxium.com/support/");

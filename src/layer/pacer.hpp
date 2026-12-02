@@ -37,12 +37,17 @@ public:
     double gameInterval() const;
     double refresh() const;
     double jitter() const;
+    double spread() const;
+    double evenShare() const;
+    double recentInterval() const;
     double step() const { return lastStep_; }
     double correction() const { return correction_; }
 
 private:
     PacerConfig cfg_;
     double lastReal_ = -1;
+    double lastDt_ = 0;
+    bool hitch_ = false;
     std::deque<double> intervals_;
     double lastShown_ = -1;
     std::deque<double> gaps_;

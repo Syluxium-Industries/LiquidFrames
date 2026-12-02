@@ -465,6 +465,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
     const uint64_t k = frame_;
     Slot& s = slots_[k % slots_.size()];
     if (s.used) {
+        presentStep("waiting for the previous frame on its slot");
         gd_.vkWaitForFences(gd_.device, 1, &s.fence, VK_TRUE, kSecond);
         gd_.vkResetFences(gd_.device, 1, &s.fence);
     }
@@ -482,6 +483,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
         submit(queue, s.copyIn, waits, waitVals, {timeline_, s.realReady}, {ctx_->inputReady(k), 0}, VK_NULL_HANDLE);
     }
 
+    presentStep("planning generated frames");
     pacer_.realFrame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
     timing_->drain();
     const int waiting = timing_->waiting();
@@ -491,9 +493,12 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
     stats_.step = pacer_.step();
     stats_.correction = pacer_.correction();
     stats_.jitterMs = pacer_.jitter() * 1e3;
+    stats_.spreadMs = pacer_.spread() * 1e3;
+    stats_.evenShare = pacer_.evenShare();
     stats_.waiting = waiting;
     stats_.latencyMs = timing_->latencyMs();
     stats_.startLatencyMs = timing_->startLatencyMs();
+    presentStep("handing the frame to Syluxium Motion");
     if (pacing_.pacer.adaptive || plan.count != generated_) ctx_->submit(k, plan.count, plan.times.data());
     else ctx_->submit(k);
     const double spacing = !pacing_.vsync && pacing_.relative ? plan.spacing : 0;
@@ -501,6 +506,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
     VkResult status = VK_SUCCESS;
     for (uint32_t i = 0; i < plan.count; ++i) {
         uint32_t idx = 0;
+        presentStep("acquiring a swapchain image for a generated frame");
         const VkResult acq = gd_.vkAcquireNextImageKHR(gd_.device, swapchain_, kSecond / 10, s.acquired[i],
                                                        VK_NULL_HANDLE, &idx);
         if (acq == VK_TIMEOUT || acq == VK_NOT_READY) continue;
@@ -518,6 +524,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
         p.swapchainCount = 1;
         p.pSwapchains = &swapchain_;
         p.pImageIndices = &idx;
+        presentStep("presenting a generated frame (driver)");
         const VkResult pr = timing_->present(queue, next, p, spacing);
         if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR) {
             status = pr;
@@ -539,7 +546,9 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
             }
     real.waitSemaphoreCount = 1;
     real.pWaitSemaphores = &s.realReady;
+    presentStep("presenting the game's frame (driver)");
     const VkResult r = timing_->present(queue, next, real, spacing, gameTime, lastReturn_);
+    presentStep("waiting for the display");
     if (!pacing_.tearing) timing_->waitForDisplay(1, 100.0);
     if (pacing_.lowLatency) {
         const uint64_t want = ctx_->inputReady(k);
@@ -547,6 +556,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
         wi.semaphoreCount = 1;
         wi.pSemaphores = &timeline_;
         wi.pValues = &want;
+        presentStep("low-latency wait");
         gd_.vkWaitSemaphores(gd_.device, &wi, kSecond / 10);
     }
     lastReturn_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();

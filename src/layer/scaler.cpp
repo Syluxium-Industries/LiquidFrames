@@ -3,8 +3,14 @@
 
 #include "layer/scaler.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
 #include "fsr_easu_spv.hpp"
 #include "fsr_rcas_spv.hpp"
+#include "fsr_rcas10_spv.hpp"
+#include "fsr_rcas16_spv.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +50,14 @@ bool is8Bit(VkFormat f) {
     return isBgra(f) || f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB ||
            f == VK_FORMAT_A8B8G8R8_UNORM_PACK32 || f == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
 }
+bool is10Bit(VkFormat f) { return f == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || f == VK_FORMAT_A2R10G10B10_UNORM_PACK32; }
+
+VkFormat rcasOutput(VkFormat f) {
+    if (is8Bit(f)) return VK_FORMAT_R8G8B8A8_UNORM;
+    if (is10Bit(f)) return VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    if (f == VK_FORMAT_R16G16B16A16_SFLOAT) return VK_FORMAT_R16G16B16A16_SFLOAT;
+    return VK_FORMAT_UNDEFINED;
+}
 
 VkImageMemoryBarrier barrier(VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags src, VkAccessFlags dst) {
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -78,8 +92,14 @@ Scaler::Scaler(GameDevice& gd, VkSwapchainKHR real, const VkSwapchainCreateInfoK
     : gd_(gd), real_(real), format_(game.imageFormat), gameExtent_(game.imageExtent), realExtent_(realExtent),
       mode_(mode), sharpness_(sharpness) {
     bgra_ = isBgra(format_);
-    eightBit_ = is8Bit(format_);
-    if (mode_ == ScalingMode::FSR1 && !eightBit_) mode_ = ScalingMode::Bilinear;
+    rcasFormat_ = rcasOutput(format_);
+    swapRB_ = bgra_ || format_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+    if (mode_ == ScalingMode::FSR1 && rcasFormat_ != VK_FORMAT_UNDEFINED && gd_.getFormatProperties) {
+        VkFormatProperties fp{};
+        gd_.getFormatProperties(gd_.physical, rcasFormat_, &fp);
+        if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) rcasFormat_ = VK_FORMAT_UNDEFINED;
+    }
+    if (mode_ == ScalingMode::FSR1 && rcasFormat_ == VK_FORMAT_UNDEFINED) mode_ = ScalingMode::Bilinear;
     try {
         uint32_t n = 0;
         gd_.vkGetSwapchainImagesKHR(gd_.device, real_, &n, nullptr);
@@ -187,10 +207,9 @@ void Scaler::createFsr() {
     const VkDevice d = gd_.device;
     easuImg_ = makeImage(realExtent_, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                          0, &easuMem_);
-    rcasImg_ = makeImage(realExtent_, VK_FORMAT_R8G8B8A8_UNORM,
-                         VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &rcasMem_);
+    rcasImg_ = makeImage(realExtent_, rcasFormat_, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, 0, &rcasMem_);
     easuView_ = makeView(easuImg_, VK_FORMAT_R16G16B16A16_SFLOAT);
-    rcasView_ = makeView(rcasImg_, VK_FORMAT_R8G8B8A8_UNORM);
+    rcasView_ = makeView(rcasImg_, rcasFormat_);
 
     VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
@@ -232,7 +251,9 @@ void Scaler::createFsr() {
         return p;
     };
     easu_ = pipeline(kFsrEasuSpv, sizeof kFsrEasuSpv);
-    rcas_ = pipeline(kFsrRcasSpv, sizeof kFsrRcasSpv);
+    if (rcasFormat_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32) rcas_ = pipeline(kFsrRcas10Spv, sizeof kFsrRcas10Spv);
+    else if (rcasFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) rcas_ = pipeline(kFsrRcas16Spv, sizeof kFsrRcas16Spv);
+    else rcas_ = pipeline(kFsrRcasSpv, sizeof kFsrRcasSpv);
 
     const uint32_t n = uint32_t(gameImages_.size());
     VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, n + 1},
@@ -271,7 +292,7 @@ void Scaler::createFsr() {
                float(gameExtent_.height), float(gameExtent_.width), float(gameExtent_.height), float(realExtent_.width),
                float(realExtent_.height));
     FsrRcasCon(&rcasCon_[0], float((1.0 - std::clamp(sharpness_, 0.0, 1.0)) * 2.0));
-    rcasCon_[4] = bgra_ ? 1u : 0u;
+    rcasCon_[4] = swapRB_ ? 1u : 0u;
 }
 
 void Scaler::ensurePool(uint32_t family) {
@@ -389,6 +410,11 @@ VkSemaphore Scaler::scale(VkQueue queue, uint32_t family, uint32_t index, const 
     si.pSignalSemaphores = &done_.at(index);
     check(gd_.vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE), "submit upscale");
     return done_[index];
+}
+
+void Scaler::dump(VkQueue queue, uint32_t index) {
+    (void)queue;
+    (void)index;
 }
 
 }

@@ -704,6 +704,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         if (profile.allowTearing) presentMode = profile.presentMode = liquidframes::PresentMode::Immediate;
         engineReady = g_session.engineReady;
     }
+    const int fpsLimit = profile.adaptive && !profile.allowTearing ? profile.fpsLimit : 0;
+    double refreshPeriod = 0;
+    if (fpsLimit > 0)
+        if (auto w = liquidframes::layer::windowForSurface(ci->surface)) refreshPeriod = liquidframes::layer::windowRefreshPeriod(*w);
+    const bool aboveRefresh = fpsLimit > 0 && refreshPeriod > 0 && double(fpsLimit) * refreshPeriod > 1.02;
     if (!profile.frameGenGpu.empty() && d->instance && d->instance->getProps2 && d->instance->gipa) {
         auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
             d->instance->gipa(d->instance->instance, "vkEnumeratePhysicalDevices"));
@@ -756,11 +761,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
                 auto* engine = engineOnGpu(profile.frameGenGpu, profile.performanceMode, true, d->instance);
                 if (hex(engine->deviceUuid()) != profile.frameGenGpu)
                     throw std::runtime_error("the selected frame generation GPU was not found");
-                const uint32_t gen = uint32_t(std::clamp(profile.adaptive ? profile.maxMultiplier : profile.multiplier, 2, 8) - 1);
+                const uint32_t gen = uint32_t(std::clamp(profile.adaptive ? 8 : profile.multiplier, 2, 8) - 1);
                 liquidframes::layer::PacerConfig pc;
                 pc.adaptive = profile.adaptive;
                 pc.minBaseFps = profile.minBaseFps;
                 if (profile.allowTearing) { pc.targetFps = profile.tearingTargetFps; pc.maxQueued = 64; }
+                else if (fpsLimit > 0) { pc.targetFps = fpsLimit; if (aboveRefresh) pc.maxQueued = 64; }
                 auto remote = std::make_unique<liquidframes::layer::RemoteSwapchain>(
                     *d->game, *engine, *window, *ci, gen, float(profile.flowScale), toVk(profile.presentMode), pc);
                 *out = remote->handle();
@@ -803,7 +809,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         }
     }
     const bool wantFg = active && profile.frameGen && engineReady && d->game && d->game->interop;
-    const uint32_t generated = uint32_t(std::clamp(profile.adaptive ? profile.maxMultiplier : profile.multiplier, 2, 8) - 1);
+    const uint32_t generated = uint32_t(std::clamp(profile.adaptive ? 8 : profile.multiplier, 2, 8) - 1);
 
     liquidframes::layer::PacingSetup pacing;
     pacing.pacer.adaptive = profile.adaptive;
@@ -813,6 +819,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         pacing.tearing = true;
         pacing.pacer.targetFps = profile.tearingTargetFps;
         pacing.pacer.maxQueued = 64;
+    } else if (fpsLimit > 0) {
+        pacing.pacer.targetFps = fpsLimit;
+        if (aboveRefresh) {
+            pacing.tearing = true;
+            pacing.pacer.maxQueued = 64;
+        }
     }
     if (wantFg && d->game->presentTiming && d->instance && d->instance->caps2Enabled && d->instance->getSurfaceCaps2) {
         VkPresentTimingSurfaceCapabilitiesEXT ptc{VK_STRUCTURE_TYPE_PRESENT_TIMING_SURFACE_CAPABILITIES_EXT};
@@ -853,6 +865,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         d->instance->getSurfacePresentModes(d->physical, ci->surface, &n, modes.data());
         if (std::find(modes.begin(), modes.end(), wanted) != modes.end())
             info.presentMode = wanted;
+        if (aboveRefresh && info.presentMode != VK_PRESENT_MODE_MAILBOX_KHR && info.presentMode != VK_PRESENT_MODE_IMMEDIATE_KHR) {
+            if (std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end()) info.presentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+            else if (std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end()) info.presentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+        }
     }
     static thread_local std::vector<VkPresentModeKHR> modeList;
     if (active)
@@ -970,7 +986,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
                                                                    float(profile.flowScale), pacing);
 
             }
-            log("pacing: %s%s, present timing %s%s", profile.adaptive ? "adaptive (fills the refresh rate)" : "fixed",
+            log("pacing: %s%s, present timing %s%s",
+                !profile.adaptive ? "fixed"
+                : fpsLimit > 0    ? (aboveRefresh ? ("adaptive up to " + std::to_string(fpsLimit) + " fps, above the refresh rate").c_str()
+                                                  : ("adaptive up to " + std::to_string(fpsLimit) + " fps").c_str())
+                                  : "adaptive (fills the refresh rate)",
                 pacing.vsync ? " with V-Sync" : "", pacing.timing ? "on" : "unavailable",
                 pacing.timing ? (pacing.relative ? " (feedback + target times)" : " (feedback)") : "");
             usedFrameGenGpu = dual ? want : gpu;

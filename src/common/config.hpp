@@ -38,6 +38,7 @@ struct Profile {
     bool allowTearing = false;
     bool lowLatency = true;
     int tearingTargetFps = 240;
+    int fpsLimit = 0;
 
     std::string frameGenGpu;
     std::string frameGenGpuModel;

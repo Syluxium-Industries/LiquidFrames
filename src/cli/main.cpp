@@ -87,7 +87,7 @@ int cmdProfiles() {
                     std::string(toString(p.presentMode)).c_str(), std::string(toString(p.scaling)).c_str(),
                     p.renderScale * 100.0);
         if (p.adaptive) {
-            std::printf(" | adaptive up to %dx", p.maxMultiplier);
+            p.fpsLimit > 0 ? std::printf(" | adaptive up to %d fps", p.fpsLimit) : std::printf(" | adaptive, matches the display");
             if (p.minBaseFps > 0) std::printf(", real frames only below %.0f fps", p.minBaseFps);
         }
         for (const auto& m : p.match)

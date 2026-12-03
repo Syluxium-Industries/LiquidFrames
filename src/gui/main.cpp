@@ -111,6 +111,8 @@ int screenshots(const char* dir) {
     app.showPage(1);
     app.selectGame(1);
     shot("page-1-game.png");
+    app.showAbout();
+    shot("page-4-about.png");
     }
     ImGui::DestroyContext();
     return 0;

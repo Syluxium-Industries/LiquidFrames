@@ -43,6 +43,7 @@ void logo(const char* text);
 
 bool pillTab(const char* label, bool selected);
 bool checkbox(const char* label, bool* v);
+bool radio(const char* label, bool selected);
 bool sliderInt(const char* id, int* v, int lo, int hi, const char* format, float width);
 bool primaryButton(const char* label, bool enabled = true);
 bool button(const char* label, bool enabled = true);

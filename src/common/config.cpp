@@ -87,6 +87,11 @@ Profile readProfile(const toml::value& t, const Profile& base) {
     p.allowTearing = toml::find_or<bool>(t, "allow_tearing", p.allowTearing);
     p.lowLatency = toml::find_or<bool>(t, "low_latency", p.lowLatency);
     p.tearingTargetFps = std::clamp(int(toml::find_or<int64_t>(t, "tearing_target_fps", p.tearingTargetFps)), 30, 1000);
+    p.fpsLimit = std::clamp(int(toml::find_or<int64_t>(t, "fps_limit", p.fpsLimit)), 0, 1000);
+    if (p.allowTearing) {
+        if (p.fpsLimit == 0) p.fpsLimit = p.tearingTargetFps;
+        p.allowTearing = false;
+    }
     return p;
 }
 
@@ -119,6 +124,7 @@ toml::ordered_value writeProfile(const Profile& p, bool withIdentity) {
     t["allow_tearing"] = p.allowTearing;
     t["low_latency"] = p.lowLatency;
     t["tearing_target_fps"] = p.tearingTargetFps;
+    t["fps_limit"] = p.fpsLimit;
     return t;
 }
 

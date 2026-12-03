@@ -22,7 +22,9 @@ is its own: nothing else to buy or install.
 - **Adaptive mode.** Instead of a fixed 2×/3×, it fills the display's refresh rate at any fraction
   (2.5×, 3.2×…) and times each frame to when it's shown, using the display's real timing
   (`VK_EXT_present_timing`). A 30 fps game on a 75 Hz screen shows 75 fps with under 0.1 ms of
-  frame-time jitter (a fixed 2× gives 60 fps with about 6 ms).
+  frame-time jitter (a fixed 2× gives 60 fps with about 6 ms). You can also set a frame rate limit
+  instead of matching the display, including limits above its refresh rate (then frames are shown without
+  waiting for V-Sync, in X11/XWayland windows).
 - **Dual-GPU.** The game renders on one GPU while another generates the frames. Any mix of AMD, NVIDIA
   and Intel should work; tested so far with AMD cards and with NVIDIA cards generating the frames. The
   second card is found even when your desktop or launch settings show the game only one card.

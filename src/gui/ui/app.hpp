@@ -62,6 +62,7 @@ public:
     bool overlayEditing() const { return overlay_.editing(); }
 
     void showPage(int i) { page_ = i; }
+    void showAbout() { page_ = 4; scrollToAbout_ = true; }
     void selectGame(int i) { selected_ = i; loadEditor(); }
 
 private:
@@ -97,6 +98,7 @@ private:
     std::unique_ptr<WindowProbe> probe_;
     std::unique_ptr<update::Checker> updates_;
     bool updateHidden_ = false;
+    bool scrollToAbout_ = false;
     std::unique_ptr<update::Installer> installer_;
     bool updateOpen_ = false;
     bool autoStarted_ = false;

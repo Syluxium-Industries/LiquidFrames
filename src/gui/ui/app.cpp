@@ -546,9 +546,16 @@ void App::header() {
     engineTag("Syluxium Motion");
     ImGui::SameLine(0, 12 * s);
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, a.y + 21 * s));
-    ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0x5f769e));
+    const ImVec2 verPos = ImGui::GetCursorScreenPos();
+    const bool verHovered = ImGui::IsMouseHoveringRect(verPos, ImVec2(verPos.x + verW, verPos.y + ImGui::GetTextLineHeight()));
+    ImGui::PushStyleColor(ImGuiCol_Text, verHovered ? col::cyan : col::rgb(0x5f769e));
     ImGui::TextUnformatted(ver);
     ImGui::PopStyleColor();
+    if (verHovered) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        ImGui::SetTooltip("About LiquidFrames");
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) showAbout();
+    }
     ImGui::SetCursorScreenPos(ImVec2(a.x, b.y));
 }
 
@@ -657,7 +664,7 @@ void App::homePage() {
         badge(canRun ? "Ready" : "No suitable GPU", canRun ? Status::Good : Status::Bad);
         const auto& d = config_.defaults;
         hint("Syluxium Motion, built in.");
-        hint(d.adaptive ? fmt("Default: adaptive, up to %dx", d.maxMultiplier).c_str()
+        hint(d.adaptive ? (d.fpsLimit > 0 ? fmt("Default: adaptive, up to %d fps", d.fpsLimit) : std::string("Default: adaptive, matches the display")).c_str()
                         : fmt("Default: %dx fixed", d.multiplier).c_str());
         endCard();
 
@@ -871,18 +878,10 @@ void App::gamesPage() {
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
-    changed |= checkbox("Adaptive: fill the display's refresh rate", &p->adaptive);
+    changed |= checkbox("Adaptive: generate up to a frame rate", &p->adaptive);
     ImGui::BeginDisabled(!p->adaptive);
-    label("Up to", labelW);
-    ImGui::SetNextItemWidth(ctrlW);
-    if (ImGui::BeginCombo("##maxm", fmt("%dx", p->maxMultiplier).c_str())) {
-        for (int m = 2; m <= 8; ++m)
-            if (ImGui::Selectable(fmt("%dx", m).c_str(), p->maxMultiplier == m)) {
-                p->maxMultiplier = m;
-                changed = true;
-            }
-        ImGui::EndCombo();
-    }
+    label("Frame rate limit", labelW);
+    if (sliderInt("##fpslimit", &p->fpsLimit, 0, 500, p->fpsLimit == 0 ? "Match display" : "%d fps", ctrlW)) changed = true;
     label("Real frames only below", labelW);
     int minFps = int(std::lround(p->minBaseFps));
     if (sliderInt("##minfps", &minFps, 0, 120, minFps == 0 ? "Off" : "%d fps", ctrlW)) {
@@ -890,8 +889,9 @@ void App::gamesPage() {
         changed = true;
     }
     ImGui::EndDisabled();
-    hint("Adaptive generates as many frames as your display shows (2.5x, 3.2x...) and times each one to when it's "
-         "shown: the smoothest option. Use it with V-Sync.");
+    hint("Adaptive generates frames up to the limit you set, or as many as your display shows with Match display "
+         "(2.5x, 3.2x...), and times each one to when it's shown. Above your display's refresh rate, frames are shown "
+         "without waiting for V-Sync.");
     label("Flow scale", labelW);
     int flow = int(std::lround(p->flowScale * 100));
     if (sliderInt("##flow", &flow, 25, 100, "%d%%", ctrlW)) {
@@ -918,21 +918,6 @@ void App::gamesPage() {
             "late. With this on, the game starts its next frame only after the GPU has finished the last one: less lag, "
             "and frame generation keeps up. Applies when frames are generated on the same GPU as the game. Turn it off only "
             "if a game runs slower with it.");
-    changed |= checkbox("Allow tearing (frame generation above the refresh rate) - experimental", &p->allowTearing);
-    if (p->allowTearing) {
-        label("Target fps", labelW);
-        if (sliderInt("##tearfps", &p->tearingTargetFps, 60, 500, "%d fps", ctrlW)) changed = true;
-        hint("Adaptive aims for this many frames per second; a fixed multiplier always generates all its frames.");
-    }
-    ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
-    ImGui::TextWrapped("%s", p->allowTearing
-        ? "Experimental. V-Sync is turned off (present mode Immediate): you will see tearing, horizontal lines where "
-          "two frames meet. Your display still shows only its refresh rate in full; frames above it appear as slices "
-          "and can make motion respond slightly sooner, at the cost of extra GPU load, heat and power. Pacing and "
-          "picture quality aren't tuned for this mode, and some drivers or compositors may still hold frames back. "
-          "Use at your own risk."
-        : "Allow tearing is experimental: it turns V-Sync off, and you will see tearing.");
-    ImGui::PopStyleColor();
     ImGui::EndDisabled();
     ImGui::BeginDisabled(!p->frameGen);
     label("Frame gen GPU", labelW);
@@ -1474,14 +1459,13 @@ void App::settingsPage() {
     hint("Once a day LiquidFrames asks liquidframes.syluxium.com for a small file that lists the newest version and "
          "its changes. The request sends nothing about you or your computer. Updates are only installed when they "
          "carry Syluxium Industries' signature, and your settings are kept.");
-    if (ImGui::Checkbox("Check for updates", &config_.updateCheck)) {
+    if (checkbox("Check for updates", &config_.updateCheck)) {
         edited();
         if (config_.updateCheck && updates_) updates_->start(false);
     }
     ImGui::BeginDisabled(!config_.updateCheck);
-    int updMode = config_.updateAuto ? 1 : 0;
-    if (ImGui::RadioButton("Ask me first: show a notice, I click Install", &updMode, 0)) { config_.updateAuto = false; edited(); }
-    if (ImGui::RadioButton("Install updates automatically, then offer a restart", &updMode, 1)) { config_.updateAuto = true; edited(); }
+    if (radio("Ask me first: show a notice, I click Install", !config_.updateAuto)) { config_.updateAuto = false; edited(); }
+    if (radio("Install updates automatically, then offer a restart", config_.updateAuto)) { config_.updateAuto = true; edited(); }
     ImGui::EndDisabled();
     {
         const auto in = update::detectInstallation();
@@ -1529,6 +1513,10 @@ void App::settingsPage() {
     if (button("Open folder")) openExternal(defaultConfigPath().parent_path().string());
     endCard();
 
+    if (scrollToAbout_) {
+        ImGui::SetScrollHereY(0.0f);
+        scrollToAbout_ = false;
+    }
     beginCard("##about", "About");
     textBold("LiquidFrames " LIQUIDFRAMES_VERSION);
     hint("Copyright (c) 2026 Syluxium Industries. Free software under the GNU AGPL-3.0-or-later.");

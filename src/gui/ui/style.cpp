@@ -427,6 +427,38 @@ bool checkbox(const char* label, bool* v) {
     return pressed;
 }
 
+bool radio(const char* label, bool selected) {
+    const float box = ImGui::GetFrameHeight() * 0.72f;
+    const ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const float h = std::max(box, ts.y) + 4 * g_scale;
+    const ImVec2 b(a.x + box + 10 * g_scale + ts.x, a.y + h);
+    const ImGuiID id = ImGui::GetID(label);
+    ImGui::ItemSize(ImVec2(b.x - a.x, h));
+    if (!ImGui::ItemAdd(ImRect(a, b), id)) return false;
+    bool hovered = false, held = false;
+    const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+    const bool pressed = ImGui::ButtonBehavior(ImRect(a, b), id, &hovered, &held);
+    if (hovered && !disabled) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 c(a.x + box * 0.5f, a.y + h * 0.5f);
+    const float r = box * 0.5f;
+    const float alpha = disabled ? 0.45f : 1.0f;
+    auto fade = [&](ImU32 col) { return (col & 0x00ffffffu) | (ImU32(float(col >> 24) * alpha) << 24); };
+    if (selected) {
+        const int start = dl->VtxBuffer.Size;
+        dl->AddCircleFilled(c, r, IM_COL32_WHITE, 32);
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r),
+                                                      fade(col::cyan), fade(col::teal));
+        dl->AddCircleFilled(c, r * 0.38f, fade(col::onAccent), 24);
+    } else {
+        dl->AddCircleFilled(c, r, fade(col::input), 32);
+        dl->AddCircle(c, r, fade(hovered ? col::cyan : col::rgb(0x2f4a7a)), 32, 1.0f);
+    }
+    dl->AddText(ImVec2(a.x + box + 10 * g_scale, a.y + (h - ts.y) * 0.5f), fade(col::text), label, ImGui::FindRenderedTextEnd(label));
+    return pressed;
+}
+
 void beginHero(const char* id) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, col::rgb(0, 0));
     ImGui::PushStyleColor(ImGuiCol_Border, col::rgb(0, 0));

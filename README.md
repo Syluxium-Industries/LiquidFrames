@@ -1,4 +1,4 @@
-# LiquidFrames
+# LiquidFrames™
 
 **Smoother Linux games: frame generation, adaptive pacing and upscaling, on one GPU or two.**
 
@@ -123,5 +123,5 @@ the MIT License; the other third-party components are listed in
 
 ## Trademarks
 
-"LiquidFrames", "Syluxium" and their logos are trademarks of Syluxium Industries. The licence covers the
+LiquidFrames is a trademark of Syluxium Industries LLC. "Syluxium" and the LiquidFrames and Syluxium logos are also trademarks of Syluxium Industries LLC. The licence covers the
 code, not the names: modified versions you distribute must use a different name and logo.

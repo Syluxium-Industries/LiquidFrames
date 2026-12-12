@@ -33,7 +33,7 @@ RemoteSwapchain::RemoteSwapchain(GameDevice& gd, fg::Device& engine, const fg::N
         throw std::runtime_error("the game's GPU lacks host memory import or timeline semaphores");
     const VkFormat engineFormat = dualFrameFormat(format_);
     if (engineFormat == VK_FORMAT_UNDEFINED) throw std::runtime_error("unsupported swapchain format");
-    const bool hdr = info.imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
+    const bool hdr = pacing.forceHdr || info.imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
                      info.imageColorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
     try {
         ctx_ = std::make_unique<fg::Context>(engine_, fg::ContextOptions{.extent = extent_,
@@ -41,7 +41,8 @@ RemoteSwapchain::RemoteSwapchain(GameDevice& gd, fg::Device& engine, const fg::N
                                                                          .flowScale = flowScale,
                                                                          .generated = generated_,
                                                                          .exportable = false,
-                                                                         .frameFormat = engineFormat});
+                                                                         .frameFormat = engineFormat,
+                                                                         .fusion = pacing.fusion});
         frames_ = std::make_unique<fg::HostFrames>(extent_, generated_, 65536,
                                                    engineFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4);
         bridge_ = std::make_unique<fg::HostBridge>(engine_, *ctx_, *frames_);
@@ -241,6 +242,7 @@ VkResult RemoteSwapchain::present(VkQueue queue, uint32_t family, uint32_t image
                                   uint32_t waitCount, const void* pNext) {
     if (failed_) return VK_ERROR_OUT_OF_DATE_KHR;
     if (imageIndex >= images_.size()) return VK_ERROR_OUT_OF_DATE_KHR;
+    pacer_.limitGame();
     ensurePool(family);
     uint64_t k;
     VkFence presentFence = VK_NULL_HANDLE;

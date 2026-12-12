@@ -18,13 +18,17 @@ is its own: nothing else to buy or install.
   propagation, overlay detection) and motion-compensated interpolation at any point in time. HUDs and
   menus stay in place during fast motion. About 1.75 ms per real frame at 720p, 2.3 ms at 1080p and
   3.2 ms at 1440p on an RX 7700 XT; each extra generated frame adds about 0.15 ms at 1080p.
-  Performance mode: about 1.65 ms at 1080p.
+  Performance mode: about 1.65 ms at 1080p. Optional per game: **Best quality**, a small trained model
+  that refines every generated frame (about 9% less error on recorded test clips, for about 1.5 to 2 ms
+  more GPU time per frame at 1080p on an RX 7700 XT; non-HDR pictures).
 - **Adaptive mode.** Instead of a fixed 2×/3×, it fills the display's refresh rate at any fraction
   (2.5×, 3.2×…) and times each frame to when it's shown, using the display's real timing
   (`VK_EXT_present_timing`). A 30 fps game on a 75 Hz screen shows 75 fps with under 0.1 ms of
   frame-time jitter (a fixed 2× gives 60 fps with about 6 ms). You can also set a frame rate limit
   instead of matching the display, including limits above its refresh rate (then frames are shown without
-  waiting for V-Sync, in X11/XWayland windows).
+  waiting for V-Sync, in X11/XWayland windows). New settings start in adaptive mode matching the display.
+  In fixed mode, **Keep the game's frame rate even** limits the game to the refresh rate divided by the
+  multiplier, so every real frame gets the same number of generated frames.
 - **Dual-GPU.** The game renders on one GPU while another generates the frames. Any mix of AMD, NVIDIA
   and Intel should work; tested so far with AMD cards and with NVIDIA cards generating the frames. The
   second card is found even when your desktop or launch settings show the game only one card.
@@ -39,6 +43,12 @@ is its own: nothing else to buy or install.
   bilinear; the window goes fullscreen when hooked. The app shows how each running game is upscaled:
   by the game's own upscaler (XeSS, FSR or DLSS, when LiquidFrames can see it), by LiquidFrames, or not at
   all.
+- **AMD FSR 3.1 in place of a game's XeSS** (Proton games, DirectX 12). Pick it as the game's scaler and
+  LiquidFrames puts its XeSS stand-in and AMD's FSR 3.1 into the game's folder by itself; the game's XeSS
+  option then runs FSR 3.1. The game's own file is kept and put back when you pick another scaler. In
+  Cyberpunk 2077 (1080p, XeSS Quality) the built-in benchmark averaged 118.4 fps with FSR 3.1 against
+  112.7 fps with the game's XeSS. This changes files in the game's folder: games with anti-cheat may see
+  that as cheating, so don't use it in online games with anti-cheat.
 - **Updates.** LiquidFrames checks once a day for a new version and shows what's new; new versions can be
   installed from the app, and only files signed by Syluxium Industries are accepted.
 - **Per-game profiles**, HDR and 10-bit output, Vulkan/DXVK/VKD3D-Proton games, Steam's container,
@@ -80,7 +90,8 @@ without the main window).
 ## Building
 
 Needs a C++20 compiler, CMake ≥ 3.22, Ninja, libxcb (+ xcb-res, xcb-xkb), libxkbcommon (+ x11), `glslc`
-and the Vulkan loader. Vulkan headers, toml11 and the Syluxium Motion engine are downloaded if missing
+and the Vulkan loader. The XeSS stand-in (a Windows DLL for Proton games) needs clang, lld-link and
+llvm-dlltool; `-DLIQUIDFRAMES_WINDOWS_FILES=OFF` leaves it out. Vulkan headers, toml11 and the Syluxium Motion engine are downloaded if missing
 (or point `LIQUIDFRAMES_ENGINE_DIR` at a local engine checkout).
 
 ```sh

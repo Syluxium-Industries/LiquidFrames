@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LiquidFrames
-    VERSION 0.1.9.5
+    VERSION 0.2.0
     DESCRIPTION "Frame generation and scaling for Linux, with multi-vendor and dual-GPU support"
     LANGUAGES CXX)
 
@@ -65,4 +65,8 @@ add_subdirectory(src/cli)
 add_subdirectory(src/run)
 if(LIQUIDFRAMES_BUILD_GUI)
     add_subdirectory(src/gui)
+endif()
+option(LIQUIDFRAMES_WINDOWS_FILES "Build the XeSS stand-in for Proton games" ON)
+if(LIQUIDFRAMES_WINDOWS_FILES)
+    add_subdirectory(src/upscaler)
 endif()

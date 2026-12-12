@@ -39,6 +39,9 @@ rm -rf "$APP.new"
 mkdir -p "$APP.new/bin" "$APP.new/lib" "$APP.new/doc"
 cp "$HERE/bin/liquidframes" "$HERE/bin/liquidframes-cli" "$APP.new/bin/"
 cp "$HERE/lib/libVkLayer_liquidframes.so" "$APP.new/lib/"
+if [ -d "$HERE/lib/liquidframes" ]; then
+    cp -R "$HERE/lib/liquidframes" "$APP.new/lib/"
+fi
 cp "$HERE/LICENSE" "$HERE/THIRD_PARTY_NOTICES.md" "$HERE/README.txt" "$APP.new/doc/"
 cp "$HERE/uninstall.sh" "$APP.new/"
 [ -f "$HERE/VERSION" ] && cp "$HERE/VERSION" "$APP.new/"

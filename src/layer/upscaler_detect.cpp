@@ -66,6 +66,20 @@ std::string gameExecutable(const char* mapsPath) {
     return std::filesystem::read_symlink("/proc/self/exe", ec).string();
 }
 
+std::string loadedXessFile(const char* mapsPath) {
+    std::ifstream maps(mapsPath);
+    std::string line;
+    while (std::getline(maps, line)) {
+        const size_t path = line.find('/');
+        if (path == std::string::npos) continue;
+        std::string file = line.substr(path);
+        std::string base = file.substr(file.find_last_of('/') + 1);
+        std::transform(base.begin(), base.end(), base.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        if (base == "libxess.dll") return file;
+    }
+    return {};
+}
+
 uint32_t builtInUpscalers(const std::string& executable) {
     struct Marker {
         std::string_view text;

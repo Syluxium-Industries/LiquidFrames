@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 
@@ -199,6 +200,9 @@ void logo(const char* text) {
     ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, p, ImVec2(p.x + sz.x, p.y), col::cyan,
                                                   col::teal);
     ImGui::PopFont();
+    ImGui::PushFont(g_fonts.regular, std::round(11.0f * g_scale));
+    dl->AddText(ImVec2(p.x + sz.x + 1.0f * g_scale, p.y + 1.0f * g_scale), col::teal, "\u2122");
+    ImGui::PopFont();
 }
 
 namespace {
@@ -361,10 +365,55 @@ bool sliderInt(const char* id, int* v, int lo, int hi, const char* format, float
     const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
     const float knob = 9 * g_scale;
     const float x0 = a.x + knob, x1 = b.x - valueW - knob;
+    const ImRect valueRect(ImVec2(b.x - valueW + 6 * g_scale, a.y), b);
+    const ImGuiID vid = gid + 1;
+    ImGuiStorage* store = ImGui::GetStateStorage();
+    const bool editing = !disabled && store->GetBool(vid, false);
     bool hovered = false, held = false;
-    ImGui::ButtonBehavior(ImRect(ImVec2(a.x, a.y), ImVec2(b.x - valueW, b.y)), gid, &hovered, &held,
-                          ImGuiButtonFlags_PressedOnClick);
-    bool changed = false;
+    const bool trackPressed = ImGui::ButtonBehavior(ImRect(ImVec2(a.x, a.y), ImVec2(b.x - valueW, b.y)), gid, &hovered, &held,
+                                                    ImGuiButtonFlags_PressedOnClick);
+    bool valueHovered = false, valueHeld = false;
+    const bool valuePressed = !editing && ImGui::ButtonBehavior(valueRect, vid, &valueHovered, &valueHeld, ImGuiButtonFlags_PressedOnClick);
+    if (!disabled && !editing && (valuePressed || (trackPressed && ImGui::GetIO().KeyCtrl))) {
+        store->SetBool(vid, true);
+        store->SetBool(vid + 2, false);
+        held = false;
+    }
+    bool typedChange = false;
+    if (!disabled && store->GetBool(vid, false)) {
+        static char text[16];
+        const ImVec2 resume = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(valueRect.Min.x, a.y));
+        ImGui::SetNextItemWidth(valueRect.GetWidth());
+        if (!store->GetBool(vid + 2, false)) {
+            std::snprintf(text, sizeof text, "%d", *v);
+            ImGui::SetKeyboardFocusHere();
+            store->SetBool(vid + 2, true);
+        }
+        ImGui::PushID(int(vid));
+        const bool enter = ImGui::InputText("##type", text, sizeof text,
+                                            ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        const bool cancel = ImGui::IsItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape);
+        const bool done = enter || ImGui::IsItemDeactivated();
+        ImGui::PopID();
+        ImGui::SetCursorScreenPos(resume);
+        if (cancel || done) {
+            store->SetBool(vid, false);
+            if (!cancel && text[0]) {
+                const int typed = std::clamp(std::atoi(text), lo, hi);
+                if (typed != *v) {
+                    *v = typed;
+                    typedChange = true;
+                }
+            }
+        }
+        held = false;
+    }
+    if (valueHovered && !disabled) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+        ImGui::SetTooltip("Click to type a value");
+    }
+    bool changed = typedChange;
     if (held && !disabled) {
         const float t = std::clamp((ImGui::GetIO().MousePos.x - x0) / std::max(1.0f, x1 - x0), 0.0f, 1.0f);
         const int nv = lo + int(std::lround(t * float(hi - lo)));
@@ -388,7 +437,10 @@ bool sliderInt(const char* id, int* v, int lo, int hi, const char* format, float
     char buf[64];
     std::snprintf(buf, sizeof buf, format, *v);
     const ImVec2 ts = ImGui::CalcTextSize(buf);
-    dl->AddText(ImVec2(b.x - ts.x, cy - ts.y * 0.5f), fade(col::text), buf);
+    if (!(!disabled && store->GetBool(vid, false)))
+        dl->AddText(ImVec2(b.x - ts.x, cy - ts.y * 0.5f), fade(valueHovered && !disabled ? col::cyan : col::text), buf);
+    if (valueHovered && !disabled)
+        dl->AddLine(ImVec2(b.x - ts.x, cy + ts.y * 0.5f), ImVec2(b.x, cy + ts.y * 0.5f), fade(col::cyan), 1.0f);
     return changed;
 }
 

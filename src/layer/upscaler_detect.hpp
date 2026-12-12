@@ -18,6 +18,7 @@ enum GameUpscaler : uint32_t {
 uint32_t loadedUpscalers(const char* mapsPath = "/proc/self/maps");
 uint32_t upscalerOfFile(std::string name);
 std::string gameExecutable(const char* mapsPath = "/proc/self/maps");
+std::string loadedXessFile(const char* mapsPath = "/proc/self/maps");
 uint32_t builtInUpscalers(const std::string& executable);
 std::string describeUpscalers(uint32_t mask);
 

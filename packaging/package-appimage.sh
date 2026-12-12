@@ -16,6 +16,10 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" \
          "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/doc/liquidframes"
 cp "$B/bin/liquidframes" "$B/bin/liquidframes-cli" "$APPDIR/usr/bin/"
 cp "$B/bin/libVkLayer_liquidframes.so" "$APPDIR/usr/lib/"
+if [ -d "$B/bin/windows" ]; then
+    mkdir -p "$APPDIR/usr/lib/liquidframes/windows"
+    cp "$B/bin/windows/"* "$APPDIR/usr/lib/liquidframes/windows/"
+fi
 strip --strip-unneeded "$APPDIR/usr/bin/"* "$APPDIR/usr/lib/"*.so
 cp "$ROOT/packaging/AppRun" "$APPDIR/AppRun"
 chmod 755 "$APPDIR/AppRun" "$APPDIR/usr/bin/"*

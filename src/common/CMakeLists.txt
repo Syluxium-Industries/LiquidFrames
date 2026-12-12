@@ -7,6 +7,7 @@ add_library(liquidframes-common STATIC
    
     config.cpp reported_gpu.cpp
     layer_install.cpp
+    game_files.cpp
     processes.cpp
    
     hook_ipc.cpp

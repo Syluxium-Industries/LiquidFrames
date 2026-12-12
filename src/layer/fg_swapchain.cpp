@@ -195,11 +195,11 @@ FgSwapchain::FgSwapchain(GameDevice& gd, fg::Device& engine, VkSwapchainKHR swap
         dumpFrame_ = f ? std::strtoull(f, nullptr, 10) : 120;
     }
     ctx_ = std::make_unique<fg::Context>(engine, fg::ContextOptions{.extent = extent_,
-                                                                    .hdr = blit_,
+                                                                    .hdr = blit_ || pacing.pacer.forceHdr,
                                                                     .flowScale = flowScale,
                                                                     .generated = generated,
                                                                     .exportable = true
-                                                                    });
+                                                                    , .fusion = pacing.pacer.fusion});
     try {
         for (int i = 0; i < 2; ++i) inputs_[size_t(i)] = import(ctx_->input(i), ctx_->exportInput(i));
         for (uint32_t i = 0; i < generated_; ++i) outputs_.push_back(import(ctx_->output(i), ctx_->exportOutput(i)));
@@ -458,6 +458,7 @@ void FgSwapchain::submit(VkQueue q, VkCommandBuffer cb, std::vector<VkSemaphore>
 }
 
 VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInfoKHR* info, PFN_vkQueuePresentKHR next) {
+    pacer_.limitGame();
     const double gameTime = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     ensurePool(family);
     if (!layoutsReady_) initLayouts(queue);
@@ -501,7 +502,18 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
     presentStep("handing the frame to Syluxium Motion");
     if (pacing_.pacer.adaptive || plan.count != generated_) ctx_->submit(k, plan.count, plan.times.data());
     else ctx_->submit(k);
-    const double spacing = !pacing_.vsync && pacing_.relative ? plan.spacing : 0;
+    const bool cpuSpacing = pacing_.pacer.limitGame && !pacing_.pacer.adaptive && !pacing_.vsync && plan.spacing > 0;
+    const double spacing = !pacing_.vsync && pacing_.relative && !cpuSpacing ? plan.spacing : 0;
+    const auto spaceStart = std::chrono::steady_clock::now();
+    uint32_t spaced = 0;
+    auto waitSlot = [&] {
+        if (!cpuSpacing) return;
+        const auto due = spaceStart + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                          std::chrono::duration<double>(plan.spacing * double(spaced++)));
+        if (due - std::chrono::steady_clock::now() > std::chrono::milliseconds(1))
+            std::this_thread::sleep_until(due - std::chrono::milliseconds(1));
+        while (std::chrono::steady_clock::now() < due) std::this_thread::yield();
+    };
 
     VkResult status = VK_SUCCESS;
     for (uint32_t i = 0; i < plan.count; ++i) {
@@ -525,6 +537,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
         p.pSwapchains = &swapchain_;
         p.pImageIndices = &idx;
         presentStep("presenting a generated frame (driver)");
+        waitSlot();
         const VkResult pr = timing_->present(queue, next, p, spacing);
         if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR) {
             status = pr;
@@ -547,6 +560,7 @@ VkResult FgSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInf
     real.waitSemaphoreCount = 1;
     real.pWaitSemaphores = &s.realReady;
     presentStep("presenting the game's frame (driver)");
+    waitSlot();
     const VkResult r = timing_->present(queue, next, real, spacing, gameTime, lastReturn_);
     presentStep("waiting for the display");
     if (!pacing_.tearing) timing_->waitForDisplay(1, 100.0);

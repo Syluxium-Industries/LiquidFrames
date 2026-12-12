@@ -77,8 +77,8 @@ void tooltip(const char* text) {
 
 constexpr PresentMode kPresentModes[] = {PresentMode::Fifo, PresentMode::FifoRelaxed, PresentMode::Mailbox,
                                          PresentMode::Immediate};
-constexpr ScalingMode kScalingModes[] = {ScalingMode::Off, ScalingMode::FSR1, ScalingMode::Integer,
-                                         ScalingMode::NearestNeighbor, ScalingMode::Bilinear};
+constexpr ScalingMode kScalingModes[] = {ScalingMode::Off,     ScalingMode::FSR1,     ScalingMode::Integer,
+                                         ScalingMode::NearestNeighbor, ScalingMode::Bilinear, ScalingMode::Fsr31Xess};
 
 }
 
@@ -357,6 +357,102 @@ void App::refreshRunning() {
         return a.process < b.process;
     });
     runningAt_ = Clock::now();
+    syncGameFiles();
+}
+
+void App::syncGameFiles(bool now) {
+    if (!now && Clock::now() - gameFilesAt_ < std::chrono::seconds(10)) return;
+    gameFilesAt_ = Clock::now();
+    if (!bundleRead_) {
+        bundle_ = gamefiles::bundle();
+        bundleRead_ = true;
+    }
+    bool learned = false;
+    for (const auto& l : running_) {
+        if (l.gameExe.empty() && l.xessFile.empty()) continue;
+        for (auto& g : config_.games) {
+            if (g.scaling != ScalingMode::Fsr31Xess || !g.matches(l.process)) continue;
+            if (!g.gameFolder.empty() && l.xessFile.empty()) continue;
+            const std::string key = std::to_string(l.pid) + "|" + l.xessFile;
+            if (!folderSearched_.insert(key).second) continue;
+            const std::string folder = gamefiles::findXessFolder(l.gameExe, l.xessFile).string();
+            if (!folder.empty() && folder != g.gameFolder) {
+                if (!g.gameFolder.empty()) {
+                    std::string ignored;
+                    gamefiles::remove(g.gameFolder, bundle_, &ignored);
+                }
+                g.gameFolder = folder;
+                learned = true;
+            }
+        }
+    }
+    for (auto& g : config_.games) {
+        auto& [message, problem] = gameFiles_[g.name];
+        message.clear();
+        problem = false;
+        const bool want = g.scaling == ScalingMode::Fsr31Xess;
+        if (g.gameFolder.empty()) {
+            if (want) message = "Start the game once: LiquidFrames then finds its folder and puts the files there.";
+            continue;
+        }
+        const auto st = gamefiles::state(g.gameFolder, bundle_);
+        std::string err;
+        if (want) {
+            if (!bundle_.ok()) {
+                message = "This copy of LiquidFrames has no FSR 3.1 files.";
+                problem = true;
+            } else if (st == gamefiles::State::NoXess) {
+                message = "No libxess.dll found in " + prettyPath(g.gameFolder) +
+                          ". This option works in games that offer XeSS.";
+                problem = true;
+            } else if (st != gamefiles::State::Installed && !gamefiles::install(g.gameFolder, bundle_, &err)) {
+                message = "Could not install: " + err;
+                problem = true;
+            } else {
+                message = "Installed in " + prettyPath(g.gameFolder) +
+                          ". Choose XeSS in the game's graphics settings; restart the game if it was running.";
+            }
+        } else if ((st == gamefiles::State::Installed || st == gamefiles::State::Outdated) &&
+                   !gamefiles::remove(g.gameFolder, bundle_, &err)) {
+            message = "Could not restore the game's files: " + err;
+            problem = true;
+        }
+    }
+    if (learned) edited();
+}
+
+void App::fsrWarningPopup() {
+    const float s = scale();
+    if (openFsrWarning_) {
+        ImGui::OpenPopup("Anti-cheat warning");
+        openFsrWarning_ = false;
+    }
+    ImGui::SetNextWindowSize(ImVec2(560 * s, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * s, 20 * s));
+    if (ImGui::BeginPopupModal("Anti-cheat warning", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar)) {
+        cardTitle("Anti-cheat warning");
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 516 * s);
+        ImGui::TextWrapped("This option changes files in the game's folder. Games with anti-cheat may see changed "
+                           "files as cheating and kick or ban you. Don't use it in online games with anti-cheat.");
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 6 * s));
+        if (primaryButton("Use it")) {
+            if (pendingFsr_ > 0 && pendingFsr_ <= int(config_.games.size())) {
+                config_.games[size_t(pendingFsr_ - 1)].scaling = ScalingMode::Fsr31Xess;
+                edited();
+                syncGameFiles(true);
+            }
+            pendingFsr_ = -1;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (button("Cancel")) {
+            pendingFsr_ = -1;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
 }
 
 Profile* App::current() {
@@ -456,7 +552,7 @@ void App::hook(int pid, bool on) {
 void App::applyFullscreen(int windowPid, const std::string& process, bool on) {
     if (on) {
         const auto& prof = config_.resolve(process, hookProfile_ == "auto" ? nullptr : hookProfile_.c_str());
-        if (prof.scaling == ScalingMode::Off || !prof.fullscreenOnHook) return;
+        if (!layerUpscales(prof.scaling) || !prof.fullscreenOnHook) return;
         probe_->setFullscreen(windowPid, true);
         fullscreened_.insert(windowPid);
     } else if (fullscreened_.erase(windowPid)) {
@@ -501,6 +597,10 @@ void App::frame() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(32 * s, 26 * s));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, col::bg);
     ImGui::BeginChild("##page", ImVec2(0, -statusH), ImGuiChildFlags_AlwaysUseWindowPadding);
+    if (page_ != shownPage_) {
+        ImGui::SetScrollY(0.0f);
+        shownPage_ = page_;
+    }
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(14 * s, 16 * s));
     switch (page_) {
         case 0: homePage(); break;
@@ -834,6 +934,10 @@ void App::gamesPage() {
     }
     ImGui::SameLine();
     if (button("Remove", selected_ > 0)) {
+        if (const Profile& gone = config_.games[size_t(selected_ - 1)]; !gone.gameFolder.empty()) {
+            std::string ignored;
+            gamefiles::remove(gone.gameFolder, gamefiles::bundle(), &ignored);
+        }
         config_.games.erase(config_.games.begin() + (selected_ - 1));
         selected_ = std::min(selected_, int(config_.games.size()));
         loadEditor();
@@ -877,6 +981,10 @@ void App::gamesPage() {
             }
         ImGui::EndCombo();
     }
+    changed |= checkbox("Keep the game's frame rate even", &p->limitGame);
+    tooltip("Limits the game to your display's refresh rate divided by the multiplier (for example 50 fps for 2x on "
+            "100 Hz), so real frames arrive evenly and every one gets the same number of generated frames. Lower "
+            "latency too, because the game doesn't run ahead. Fixed mode only.");
     ImGui::EndDisabled();
     changed |= checkbox("Adaptive: generate up to a frame rate", &p->adaptive);
     ImGui::BeginDisabled(!p->adaptive);
@@ -900,7 +1008,11 @@ void App::gamesPage() {
     }
     hint("Lower flow scale is faster; 50-75% suits 1440p and 4K.");
     changed |= checkbox("Performance mode (faster motion estimation, for weaker GPUs)", &p->performanceMode);
-    changed |= checkbox("HDR", &p->hdr);
+    changed |= checkbox("Best quality (uses more GPU time)", &p->bestQuality);
+    tooltip("A small trained model refines every generated frame: about 9% less error on recorded test clips, for "
+            "about 1.5 to 2 ms more GPU time per frame at 1080p on an RX 7700 XT. Used for 8-bit pictures, not HDR.");
+    changed |= checkbox("Treat the picture as HDR", &p->hdr);
+    tooltip("HDR games are recognised by themselves. Tick this for a game whose HDR picture looks wrong with frame generation: LiquidFrames then handles its picture as HDR.");
     ImGui::EndDisabled();
     label("Present mode", labelW);
     ImGui::SetNextItemWidth(ctrlW);
@@ -958,14 +1070,33 @@ void App::gamesPage() {
     label("Scaler", labelW);
     ImGui::SetNextItemWidth(ctrlW);
     if (ImGui::BeginCombo("##scaler", std::string(displayName(p->scaling)).c_str())) {
-        for (auto m : kScalingModes)
+        for (auto m : kScalingModes) {
+            if (m == ScalingMode::Fsr31Xess && isDefault) continue;
             if (ImGui::Selectable(std::string(displayName(m)).c_str(), p->scaling == m)) {
-                p->scaling = m;
-                changed = true;
+                if (m == ScalingMode::Fsr31Xess && p->scaling != m) {
+                    pendingFsr_ = selected_;
+                    openFsrWarning_ = true;
+                } else {
+                    p->scaling = m;
+                    changed = true;
+                    gameFilesAt_ = {};
+                }
             }
+        }
         ImGui::EndCombo();
     }
-    ImGui::BeginDisabled(p->scaling == ScalingMode::Off);
+    if (p->scaling == ScalingMode::Fsr31Xess) {
+        ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
+        ImGui::TextWrapped("Changes files in the game's folder. Games with anti-cheat may see that as cheating.");
+        ImGui::PopStyleColor();
+        const auto it = gameFiles_.find(p->name);
+        if (it != gameFiles_.end() && !it->second.first.empty()) {
+            if (it->second.second) ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfca5a5));
+            hint(it->second.first.c_str());
+            if (it->second.second) ImGui::PopStyleColor();
+        }
+    }
+    ImGui::BeginDisabled(!layerUpscales(p->scaling));
     label("Render resolution", labelW);
     int rs = int(std::lround(p->renderScale * 100));
     if (sliderInt("##rs", &rs, 33, 100, "%d%%", ctrlW)) { p->renderScale = rs / 100.0; changed = true; }
@@ -977,7 +1108,8 @@ void App::gamesPage() {
     changed |= checkbox("Make the game fullscreen when hooked", &p->fullscreenOnHook);
     ImGui::EndDisabled();
     hint("When hooked, the game renders at the render resolution and is upscaled to the full window. Set the game "
-         "itself to windowed or borderless. Integer and nearest neighbor suit pixel-art games.");
+         "itself to windowed or borderless. Integer and nearest neighbor suit pixel-art games. In games that offer "
+         "XeSS, AMD FSR 3.1 can run in its place: choose it here, then XeSS in the game's settings.");
     endCard();
 
     beginCard("##compat", "Compatibility");
@@ -1022,6 +1154,7 @@ void App::gamesPage() {
     ImGui::EndGroup();
 
     newProfilePopup();
+    fsrWarningPopup();
 }
 
 void App::newProfilePopup() {
@@ -1518,10 +1651,11 @@ void App::settingsPage() {
         scrollToAbout_ = false;
     }
     beginCard("##about", "About");
-    textBold("LiquidFrames " LIQUIDFRAMES_VERSION);
+    textBold("LiquidFrames\u2122 " LIQUIDFRAMES_VERSION);
     hint("Copyright (c) 2026 Syluxium Industries. Free software under the GNU AGPL-3.0-or-later.");
+    hint("LiquidFrames is a trademark of Syluxium Industries LLC.");
     hint("Frame generation: Syluxium Motion, our own engine (open source, MIT License).");
-    hint("Components under the MIT License: Syluxium Motion, AMD FidelityFX Super Resolution 1, Dear ImGui, toml11, Vulkan-Headers; "
+    hint("Components under the MIT License: Syluxium Motion, AMD FidelityFX Super Resolution 1 and FSR 3.1, Intel XeSS headers, Dear ImGui, toml11, Vulkan-Headers; "
          "Monocypher under CC0-1.0. "
          "Their licences are in THIRD_PARTY_NOTICES.md.");
     ImGui::Dummy(ImVec2(0, 4));
@@ -1543,6 +1677,8 @@ void App::settingsPage() {
     if (button("Help & feedback")) openExternal("https://forum.syluxium.com/");
     ImGui::SameLine();
     if (button("Website")) openExternal("https://liquidframes.syluxium.com/");
+    ImGui::SameLine();
+    if (button("See changelog")) openExternal("https://liquidframes.syluxium.com/changelog/");
     endCard();
 }
 

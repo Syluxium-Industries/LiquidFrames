@@ -4,6 +4,7 @@
 #pragma once
 
 #include "common/config.hpp"
+#include "common/game_files.hpp"
 #include "common/hook_ipc.hpp"
 #include "common/layer_install.hpp"
 #include "desktop/active_window.hpp"
@@ -14,6 +15,7 @@
 #include "update/update_check.hpp"
 
 #include <chrono>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -78,6 +80,8 @@ private:
     void autoUpdate();
     void runningGames();
     void newProfilePopup();
+    void fsrWarningPopup();
+    void syncGameFiles(bool now = false);
 
     void edited();
     void refreshLayer() { layer_ = layerStatus(); }
@@ -114,6 +118,7 @@ private:
     bool savedOnce_ = false;
 
     int page_ = 0;
+    int shownPage_ = 0;
 
     std::string hookProfile_ = "auto";
     int countdown_ = 0;
@@ -124,6 +129,13 @@ private:
     std::vector<ipc::LayerStatus> running_;
     Clock::time_point runningAt_{};
     std::set<int> fullscreened_;
+    gamefiles::Bundle bundle_;
+    bool bundleRead_ = false;
+    std::map<std::string, std::pair<std::string, bool>> gameFiles_;
+    std::set<std::string> folderSearched_;
+    Clock::time_point gameFilesAt_{};
+    int pendingFsr_ = -1;
+    bool openFsrWarning_ = false;
 
     int selected_ = 0;
     char nameBuf_[128] = {};

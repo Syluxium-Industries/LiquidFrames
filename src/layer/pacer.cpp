@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 #include <vector>
 
 namespace liquidframes::layer {
@@ -85,6 +86,23 @@ double Pacer::evenShare() const {
     size_t even = 0;
     for (double g : gaps_) even += std::abs(g - m) <= kEven;
     return double(even) / double(gaps_.size());
+}
+
+void Pacer::limitGame() {
+    if (!cfg_.limitGame || cfg_.adaptive) return;
+    const double period = refresh();
+    if (period <= 0) return;
+    using clock = std::chrono::steady_clock;
+    const auto interval = std::chrono::duration_cast<clock::duration>(
+        std::chrono::duration<double>(period * double(cfg_.maxGenerated + 1)));
+    const auto now = clock::now();
+    if (limitNext_.time_since_epoch().count() == 0 || now - limitNext_ > interval) {
+        limitNext_ = now + interval;
+        return;
+    }
+    if (limitNext_ - now > std::chrono::milliseconds(1)) std::this_thread::sleep_until(limitNext_ - std::chrono::milliseconds(1));
+    while (clock::now() < limitNext_) std::this_thread::yield();
+    limitNext_ += interval;
 }
 
 Pacer::Plan Pacer::plan(int waiting) {

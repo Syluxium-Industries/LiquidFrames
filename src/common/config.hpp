@@ -13,7 +13,9 @@
 namespace liquidframes {
 
 enum class PresentMode { Fifo, FifoRelaxed, Mailbox, Immediate };
-enum class ScalingMode { Off, FSR1, Integer, NearestNeighbor, Bilinear };
+enum class ScalingMode { Off, FSR1, Integer, NearestNeighbor, Bilinear, Fsr31Xess };
+
+inline bool layerUpscales(ScalingMode m) { return m != ScalingMode::Off && m != ScalingMode::Fsr31Xess; }
 
 std::string_view toString(PresentMode m);
 std::string_view toString(ScalingMode m);
@@ -30,9 +32,11 @@ struct Profile {
     int multiplier = 2;
     double flowScale = 1.0;
     bool performanceMode = false;
+    bool bestQuality = false;
     bool hdr = false;
     PresentMode presentMode = PresentMode::Fifo;
-    bool adaptive = false;
+    bool adaptive = true;
+    bool limitGame = false;
     int maxMultiplier = 6;
     double minBaseFps = 0.0;
     bool allowTearing = false;
@@ -49,6 +53,7 @@ struct Profile {
     double renderScale = 1.0;
     double sharpness = 0.5;
     bool fullscreenOnHook = true;
+    std::string gameFolder;
 
     bool matches(std::string_view processName) const;
 };

@@ -33,6 +33,7 @@ constexpr ScalingName kScaling[] = {
     {ScalingMode::Integer, "integer", "Integer"},
     {ScalingMode::NearestNeighbor, "nearest", "Nearest neighbor"},
     {ScalingMode::Bilinear, "bilinear", "Bilinear"},
+    {ScalingMode::Fsr31Xess, "fsr31_xess", "AMD FSR 3.1 (in place of the game's XeSS)"},
 };
 
 template <typename T, typename M>
@@ -69,10 +70,12 @@ Profile readProfile(const toml::value& t, const Profile& base) {
     p.multiplier = std::clamp(toml::find_or<int>(t, "multiplier", p.multiplier), 2, 20);
     p.flowScale = clampD(numberOr(t, "flow_scale", p.flowScale), 0.25, 1.0);
     p.performanceMode = toml::find_or<bool>(t, "performance_mode", p.performanceMode);
+    p.bestQuality = toml::find_or<bool>(t, "best_quality", p.bestQuality);
     p.hdr = toml::find_or<bool>(t, "hdr", p.hdr);
     if (auto m = presentModeFromString(toml::find_or<std::string>(t, "present_mode", "")))
         p.presentMode = *m;
     p.adaptive = toml::find_or<bool>(t, "adaptive", p.adaptive);
+    p.limitGame = toml::find_or<bool>(t, "limit_game", p.limitGame);
     p.maxMultiplier = std::clamp(toml::find_or<int>(t, "max_multiplier", p.maxMultiplier), 2, 8);
     p.minBaseFps = clampD(numberOr(t, "min_base_fps", p.minBaseFps), 0.0, 240.0);
     p.frameGenGpu = toml::find_or<std::string>(t, "frame_gen_gpu", p.frameGenGpu);
@@ -84,6 +87,7 @@ Profile readProfile(const toml::value& t, const Profile& base) {
     p.renderScale = clampD(numberOr(t, "render_scale", p.renderScale), 0.33, 1.0);
     p.sharpness = clampD(numberOr(t, "sharpness", p.sharpness), 0.0, 1.0);
     p.fullscreenOnHook = toml::find_or<bool>(t, "fullscreen_on_hook", p.fullscreenOnHook);
+    p.gameFolder = toml::find_or<std::string>(t, "game_folder", p.gameFolder);
     p.allowTearing = toml::find_or<bool>(t, "allow_tearing", p.allowTearing);
     p.lowLatency = toml::find_or<bool>(t, "low_latency", p.lowLatency);
     p.tearingTargetFps = std::clamp(int(toml::find_or<int64_t>(t, "tearing_target_fps", p.tearingTargetFps)), 30, 1000);
@@ -108,9 +112,11 @@ toml::ordered_value writeProfile(const Profile& p, bool withIdentity) {
     t["multiplier"] = p.multiplier;
     t["flow_scale"] = p.flowScale;
     t["performance_mode"] = p.performanceMode;
+    t["best_quality"] = p.bestQuality;
     t["hdr"] = p.hdr;
     t["present_mode"] = std::string(toString(p.presentMode));
     t["adaptive"] = p.adaptive;
+    t["limit_game"] = p.limitGame;
     t["max_multiplier"] = p.maxMultiplier;
     t["min_base_fps"] = p.minBaseFps;
     t["frame_gen_gpu"] = p.frameGenGpu;
@@ -121,6 +127,7 @@ toml::ordered_value writeProfile(const Profile& p, bool withIdentity) {
     t["render_scale"] = p.renderScale;
     t["sharpness"] = p.sharpness;
     t["fullscreen_on_hook"] = p.fullscreenOnHook;
+    if (withIdentity && !p.gameFolder.empty()) t["game_folder"] = p.gameFolder;
     t["allow_tearing"] = p.allowTearing;
     t["low_latency"] = p.lowLatency;
     t["tearing_target_fps"] = p.tearingTargetFps;

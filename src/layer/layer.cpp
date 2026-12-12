@@ -118,6 +118,7 @@ struct Session {
     std::string frameGenGpu;
     uint32_t upscalers = liquidframes::layer::kUpscalerNone;
     uint32_t builtIn = liquidframes::layer::kUpscalerNone;
+    std::string xessFile;
     uint64_t upscalerPolls = 0;
     std::string ourScaling;
     bool gameRoute = false;
@@ -159,11 +160,13 @@ struct BuiltInScan {
     std::thread thread;
     std::atomic<bool> done{false};
     std::atomic<uint32_t> found{0};
+    std::string exe;
     void start() {
         static std::once_flag once;
         std::call_once(once, [this] {
             thread = std::thread([this] {
-                found = liquidframes::layer::builtInUpscalers(liquidframes::layer::gameExecutable());
+                exe = liquidframes::layer::gameExecutable();
+                found = liquidframes::layer::builtInUpscalers(exe);
                 done = true;
             });
         });
@@ -183,6 +186,7 @@ void watchUpscalers(Session& s) {
     }
     updateRoute(s);
     if (s.upscalerPolls++ % 300 != 0) return;
+    s.xessFile = liquidframes::layer::loadedXessFile();
     const uint32_t now = liquidframes::layer::loadedUpscalers();
     if (now == s.upscalers) return;
     s.upscalers = now;
@@ -198,8 +202,13 @@ void applyProfile(Session& s, const std::string& request) {
     const char* byName = (request.empty() || request == "auto") ? std::getenv("LIQUIDFRAMES_PROFILE") : request.c_str();
     s.profile = cfg.resolve(s.process, byName);
     s.note.clear();
-    log("%s: profile \"%s\" (frame gen %s, %dx, flow %.2f, scaling %s at %.0f%%)", s.process.c_str(),
-        s.profile.name.c_str(), s.profile.frameGen ? "on" : "off", s.profile.multiplier, s.profile.flowScale,
+    const std::string mode = !s.profile.adaptive        ? std::to_string(s.profile.multiplier) + "x fixed" +
+                                                            (s.profile.limitGame ? ", game limited to refresh / multiplier" : "")
+                             : s.profile.fpsLimit > 0 ? "adaptive up to " + std::to_string(s.profile.fpsLimit) + " fps"
+                                                      : std::string("adaptive, match display");
+    const std::string quality = s.profile.bestQuality ? ", best quality" : "";
+    log("%s: profile \"%s\" (frame gen %s, %s%s, flow %.2f, scaling %s at %.0f%%)", s.process.c_str(),
+        s.profile.name.c_str(), s.profile.frameGen ? "on" : "off", mode.c_str(), quality.c_str(), s.profile.flowScale,
         std::string(liquidframes::toString(s.profile.scaling)).c_str(), s.profile.renderScale * 100.0);
 
     s.engineReady = s.profile.frameGen;
@@ -241,6 +250,8 @@ void writeStatusLocked(Session& s, double fps = 0, double outFps = 0, double lat
     st.gameGpu = s.gameGpu;
     st.frameGenGpu = s.active ? s.frameGenGpu : "";
     st.upscaling = s.route;
+    if (g_builtInScan.done) st.gameExe = g_builtInScan.exe;
+    st.xessFile = s.xessFile;
     liquidframes::ipc::writeStatus(st);
     s.registered = true;
 }
@@ -748,7 +759,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
 
     if (active && profile.frameGen && engineReady && d->game && d->game->interop && d->game->hostImport &&
         profile.displayOnFrameGenGpu && !profile.frameGenGpu.empty() && profile.frameGenGpu != hex(d->game->uuid) &&
-        profile.scaling == liquidframes::ScalingMode::Off) {
+        !liquidframes::layerUpscales(profile.scaling)) {
         std::string why;
         auto window = liquidframes::layer::windowForSurface(ci->surface);
         if (window && window->platform == liquidframes::fg::NativeWindow::Platform::Wayland &&
@@ -765,6 +776,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
                 liquidframes::layer::PacerConfig pc;
                 pc.adaptive = profile.adaptive;
                 pc.minBaseFps = profile.minBaseFps;
+                pc.forceHdr = profile.hdr;
+                pc.limitGame = profile.limitGame;
+                pc.fusion = profile.bestQuality;
                 if (profile.allowTearing) { pc.targetFps = profile.tearingTargetFps; pc.maxQueued = 64; }
                 else if (fpsLimit > 0) { pc.targetFps = fpsLimit; if (aboveRefresh) pc.maxQueued = 64; }
                 auto remote = std::make_unique<liquidframes::layer::RemoteSwapchain>(
@@ -814,6 +828,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     liquidframes::layer::PacingSetup pacing;
     pacing.pacer.adaptive = profile.adaptive;
     pacing.pacer.minBaseFps = profile.minBaseFps;
+    pacing.pacer.forceHdr = profile.hdr;
+    pacing.pacer.limitGame = profile.limitGame;
+    pacing.pacer.fusion = profile.bestQuality;
     pacing.lowLatency = profile.lowLatency;
     if (profile.allowTearing) {
         pacing.tearing = true;
@@ -886,7 +903,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
             }
     bool scaling = false;
     VkExtent2D realExtent = ci->imageExtent;
-    if (active && profile.scaling != liquidframes::ScalingMode::Off && d->instance && d->instance->getSurfaceCaps) {
+    if (active && liquidframes::layerUpscales(profile.scaling) && d->instance && d->instance->getSurfaceCaps) {
         VkSurfaceCapabilitiesKHR caps{};
         if (d->instance->getSurfaceCaps(d->physical, ci->surface, &caps) == VK_SUCCESS &&
             caps.currentExtent.width != 0xFFFFFFFFu && ci->imageExtent.width < caps.currentExtent.width &&

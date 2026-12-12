@@ -80,7 +80,7 @@ bool writeStatus(const LayerStatus& s) {
     std::ostringstream o;
     o << "pid=" << s.pid << "\nprocess=" << oneLine(s.process) << "\nactive=" << (s.active ? 1 : 0)
       << "\nprofile=" << oneLine(s.profile) << "\nwidth=" << s.width << "\nheight=" << s.height << "\nfps=" << s.fps
-      << "\noutput_fps=" << s.outputFps << "\nlatency_ms=" << s.latencyMs << "\njitter_ms=" << s.jitterMs << "\nspread_ms=" << s.spreadMs << "\neven_share=" << s.evenShare << "\nnote=" << oneLine(s.note) << "\ngame_gpu=" << oneLine(s.gameGpu) << "\nfg_gpu=" << oneLine(s.frameGenGpu) << "\nupscaling=" << oneLine(s.upscaling) << "\nupdated=" << std::time(nullptr) << "\n";
+      << "\noutput_fps=" << s.outputFps << "\nlatency_ms=" << s.latencyMs << "\njitter_ms=" << s.jitterMs << "\nspread_ms=" << s.spreadMs << "\neven_share=" << s.evenShare << "\nnote=" << oneLine(s.note) << "\ngame_gpu=" << oneLine(s.gameGpu) << "\nfg_gpu=" << oneLine(s.frameGenGpu) << "\nupscaling=" << oneLine(s.upscaling) << "\ngame_exe=" << oneLine(s.gameExe) << "\nxess_file=" << oneLine(s.xessFile) << "\nupdated=" << std::time(nullptr) << "\n";
     return writeAtomic(statusPath(s.pid), o.str());
 }
 
@@ -104,6 +104,8 @@ std::optional<LayerStatus> readStatus(int pid) {
     s.gameGpu = kv["game_gpu"];
     s.frameGenGpu = kv["fg_gpu"];
     s.upscaling = kv["upscaling"];
+    s.gameExe = kv["game_exe"];
+    s.xessFile = kv["xess_file"];
     s.updated = std::strtoll(kv["updated"].c_str(), nullptr, 10);
     return s;
 }

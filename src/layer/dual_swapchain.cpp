@@ -66,7 +66,7 @@ DualGpuSwapchain::DualGpuSwapchain(GameDevice& gd, fg::Device& engine, VkSwapcha
     const VkFormat engineFormat = dualFrameFormat(format_);
     if (engineFormat == VK_FORMAT_UNDEFINED)
         throw std::runtime_error("swapchain format " + std::to_string(int(format_)) + " isn't supported for dual-GPU");
-    const bool hdr = info.imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
+    const bool hdr = pacing.pacer.forceHdr || info.imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
                      info.imageColorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
     try {
         ctx_ = std::make_unique<fg::Context>(engine, fg::ContextOptions{.extent = extent_,
@@ -74,7 +74,8 @@ DualGpuSwapchain::DualGpuSwapchain(GameDevice& gd, fg::Device& engine, VkSwapcha
                                                                         .flowScale = flowScale,
                                                                         .generated = generated,
                                                                         .exportable = false,
-                                                                        .frameFormat = engineFormat});
+                                                                        .frameFormat = engineFormat,
+                                                                        .fusion = pacing.pacer.fusion});
         frames_ = std::make_unique<fg::HostFrames>(extent_, generated_, 65536,
                                                    engineFormat == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4);
         bridge_ = std::make_unique<fg::HostBridge>(engine, *ctx_, *frames_);
@@ -358,6 +359,7 @@ VkResult DualGpuSwapchain::showPending(VkQueue queue, PFN_vkQueuePresentKHR next
 VkResult DualGpuSwapchain::present(VkQueue queue, uint32_t family, const VkPresentInfoKHR* info,
                                    PFN_vkQueuePresentKHR next) {
     if (failed_) throw std::runtime_error("dual-GPU worker: " + failure_);
+    pacer_.limitGame();
     ensurePool(family);
     if (!worker_.joinable()) worker_ = std::thread([this] { workerLoop(); });
 

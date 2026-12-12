@@ -14,6 +14,10 @@ mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/share"
 cp "$B/bin/liquidframes" "$B/bin/liquidframes-cli" "$STAGE/bin/"
 cp "$B/bin/libVkLayer_liquidframes.so" "$STAGE/lib/"
 strip --strip-unneeded "$STAGE/bin/"* "$STAGE/lib/"*.so
+if [ -d "$B/bin/windows" ]; then
+    mkdir -p "$STAGE/lib/liquidframes/windows"
+    cp "$B/bin/windows/"* "$STAGE/lib/liquidframes/windows/"
+fi
 cp "$ROOT/data/liquidframes.desktop" "$ROOT/data/liquidframes.png" "$STAGE/share/"
 cp "$ROOT/LICENSE" "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/"
 cp "$ROOT/packaging/release/install.sh" "$ROOT/packaging/release/uninstall.sh" "$ROOT/packaging/release/README.txt" "$STAGE/"

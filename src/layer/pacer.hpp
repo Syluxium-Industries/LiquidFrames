@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 
@@ -17,6 +18,9 @@ struct PacerConfig {
     double targetWaiting = 2.0;
     bool batched = false;
     double targetFps = 0;
+    bool forceHdr = false;
+    bool limitGame = false;
+    bool fusion = false;
 };
 
 class Pacer {
@@ -42,9 +46,11 @@ public:
     double recentInterval() const;
     double step() const { return lastStep_; }
     double correction() const { return correction_; }
+    void limitGame();
 
 private:
     PacerConfig cfg_;
+    std::chrono::steady_clock::time_point limitNext_{};
     double lastReal_ = -1;
     double lastDt_ = 0;
     bool hitch_ = false;

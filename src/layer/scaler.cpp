@@ -76,7 +76,7 @@ uint32_t integerFactor(double renderScale) { return std::max(1u, uint32_t(std::l
 }
 
 VkExtent2D renderExtent(VkExtent2D real, ScalingMode mode, double renderScale) {
-    if (mode == ScalingMode::Off || real.width == 0 || real.width == 0xFFFFFFFFu) return real;
+    if (!layerUpscales(mode) || real.width == 0 || real.width == 0xFFFFFFFFu) return real;
     if (mode == ScalingMode::Integer) {
         const uint32_t k = integerFactor(renderScale);
         if (k <= 1) return real;

@@ -29,6 +29,8 @@ struct LayerStatus {
     std::string gameGpu;
     std::string frameGenGpu;
     std::string upscaling;
+    std::string gameExe;
+    std::string xessFile;
     int64_t updated = 0;
 };
 

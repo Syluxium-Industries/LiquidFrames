@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 #include "ui/app.hpp"
+#include "ui/theme.hpp"
+#include "imgui_internal.h"
 
 #include "gpu/pci.hpp"
 
@@ -223,14 +225,15 @@ void App::updateNotice() {
     const ImVec2 size(ImGui::CalcTextSize(text).x + pad.x * 2, ImGui::GetFontSize() + pad.y * 2);
     const ImVec2 keep = ImGui::GetCursorPos();
     ImGui::SetCursorPos(ImVec2(keep.x + ImGui::GetContentRegionAvail().x - size.x, keep.y));
-    ImGui::PushStyleColor(ImGuiCol_Button, col::rgb(0x0e7490));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col::rgb(0x0891b2));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, col::rgb(0x155e75));
+    ImGui::PushStyleColor(ImGuiCol_Button, col::notice);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col::noticeHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, col::noticeActive);
+    ImGui::PushStyleColor(ImGuiCol_Text, col::noticeText);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, size.y * 0.5f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, pad);
     if (ImGui::Button(text, size)) updateOpen_ = true;
     ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(4);
     ImGui::SetCursorPos(ImVec2(keep.x, keep.y + size.y + 8 * s));
 }
 
@@ -562,6 +565,7 @@ void App::applyFullscreen(int windowPid, const std::string& process, bool on) {
 
 void App::frame() {
     const auto now = Clock::now();
+    updateTheme(config_.theme, config_.accent);
     if (savePending_ && now >= saveAt_) saveNow();
     autoUpdate();
     probe_->tick();
@@ -623,7 +627,7 @@ void App::header() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 a = ImGui::GetWindowPos();
     const ImVec2 b(a.x + ImGui::GetWindowWidth(), a.y + h);
-    dl->AddRectFilledMultiColor(a, b, col::rgb(0x0d1a33), col::rgb(0x0a1630), col::rgb(0x0a1630), col::rgb(0x0d1a33));
+    dl->AddRectFilledMultiColor(a, b, col::header, col::headerEnd, col::headerEnd, col::header);
     dl->AddLine(ImVec2(a.x, b.y - 1), ImVec2(b.x, b.y - 1), col::border);
 
     ImGui::SetCursorScreenPos(ImVec2(a.x + 24 * s, a.y + 16 * s));
@@ -648,7 +652,7 @@ void App::header() {
     ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, a.y + 21 * s));
     const ImVec2 verPos = ImGui::GetCursorScreenPos();
     const bool verHovered = ImGui::IsMouseHoveringRect(verPos, ImVec2(verPos.x + verW, verPos.y + ImGui::GetTextLineHeight()));
-    ImGui::PushStyleColor(ImGuiCol_Text, verHovered ? col::cyan : col::rgb(0x5f769e));
+    ImGui::PushStyleColor(ImGuiCol_Text, verHovered ? col::link : col::faint);
     ImGui::TextUnformatted(ver);
     ImGui::PopStyleColor();
     if (verHovered) {
@@ -664,14 +668,14 @@ void App::statusBar() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 b(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), ImGui::GetWindowPos().y + ImGui::GetWindowHeight());
     const ImVec2 a(ImGui::GetWindowPos().x, b.y - ImGui::GetFrameHeight());
-    dl->AddRectFilled(a, b, col::rgb(0x08101f));
-    dl->AddLine(a, ImVec2(b.x, a.y), col::rgb(0x16243f));
+    dl->AddRectFilled(a, b, col::statusBg);
+    dl->AddLine(a, ImVec2(b.x, a.y), col::statusLine);
     const std::string left = "Config: " + prettyPath(defaultConfigPath().string());
     const std::string right = !saveError_.empty() ? "Save failed: " + saveError_ : savedOnce_ ? "Saved" : "";
     const float ty = a.y + (b.y - a.y - ImGui::GetTextLineHeight()) * 0.5f;
-    dl->AddText(ImVec2(a.x + 10 * s, ty), col::rgb(0x5f769e), left.c_str());
+    dl->AddText(ImVec2(a.x + 10 * s, ty), col::faint, left.c_str());
     dl->AddText(ImVec2(b.x - 10 * s - ImGui::CalcTextSize(right.c_str()).x, ty),
-                saveError_.empty() ? col::rgb(0x5f769e) : col::rgb(0xfca5a5), right.c_str());
+                saveError_.empty() ? col::faint : col::bad, right.c_str());
 }
 
 void App::homePage() {
@@ -687,7 +691,7 @@ void App::homePage() {
     ImGui::PushFont(fonts().bold, std::round(30.0f * s));
     ImGui::TextUnformatted("Make a game smoother");
     ImGui::PopFont();
-    ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xb4c6e4));
+    ImGui::PushStyleColor(ImGuiCol_Text, col::bodyText);
     ImGui::PushFont(fonts().regular, std::round(16.0f * s));
     ImGui::TextWrapped("Press Start, then click the game's window. When the countdown ends, Syluxium Motion starts "
                        "generating frames in that game.");
@@ -718,7 +722,7 @@ void App::homePage() {
     ImGui::SameLine();
     ImGui::TextUnformatted("s");
     if (!status_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, statusError_ ? col::rgb(0xfca5a5) : col::rgb(0x7dd3fc));
+        ImGui::PushStyleColor(ImGuiCol_Text, statusError_ ? col::bad : col::cardTitle);
         ImGui::TextWrapped("%s", status_.c_str());
         ImGui::PopStyleColor();
     }
@@ -859,7 +863,7 @@ void App::runningGames() {
             if (l.width) ImGui::Text("%ux%u", l.width, l.height);
             else ImGui::TextDisabled("-");
             ImGui::TableNextColumn();
-            const ImU32 c = !l.note.empty() ? col::rgb(0xfcd34d) : l.active ? col::rgb(0x6ee7b7) : col::muted;
+            const ImU32 c = !l.note.empty() ? col::warn : l.active ? col::good : col::muted;
             ImGui::PushStyleColor(ImGuiCol_Text, c);
             if (l.active) ImGui::Text("Hooked - %s", l.profile.c_str());
             else ImGui::TextUnformatted(l.note.empty() ? "Idle" : "Idle - problem");
@@ -901,7 +905,7 @@ void App::gamesPage() {
 
     const float listW = 270 * s;
     ImGui::BeginGroup();
-    beginCard("##list", nullptr, col::rgb(0x0d1830), 10, 270);
+    beginCard("##list", nullptr, col::listBg, 10, 270);
     if (ImGui::Selectable("Default (all games)", selected_ == 0, 0, ImVec2(listW - 20 * s, 0))) { selected_ = 0; loadEditor(); }
     for (int i = 0; i < int(config_.games.size()); ++i) {
         ImGui::PushID(i);
@@ -1086,12 +1090,12 @@ void App::gamesPage() {
         ImGui::EndCombo();
     }
     if (p->scaling == ScalingMode::Fsr31Xess) {
-        ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
+        ImGui::PushStyleColor(ImGuiCol_Text, col::warnStrong);
         ImGui::TextWrapped("Changes files in the game's folder. Games with anti-cheat may see that as cheating.");
         ImGui::PopStyleColor();
         const auto it = gameFiles_.find(p->name);
         if (it != gameFiles_.end() && !it->second.first.empty()) {
-            if (it->second.second) ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfca5a5));
+            if (it->second.second) ImGui::PushStyleColor(ImGuiCol_Text, col::bad);
             hint(it->second.first.c_str());
             if (it->second.second) ImGui::PopStyleColor();
         }
@@ -1218,7 +1222,7 @@ void App::gpusPage() {
     for (const auto& card : pciGpus()) {
         const bool listed = std::any_of(gpus_.begin(), gpus_.end(), [&](const GpuInfo& g) { return g.pciAddress == card.address; });
         if (listed || gpus_.empty()) continue;
-        ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
+        ImGui::PushStyleColor(ImGuiCol_Text, col::warnStrong);
         ImGui::TextWrapped("%s", (pciGpuName(card) + " at " + card.address + " is installed but has no Vulkan driver, so it "
                                   "isn't listed and can't generate frames. " +
                                   (card.kernelDriver == "vfio-pci" ? "It is reserved for a virtual machine."
@@ -1233,7 +1237,7 @@ void App::gpusPage() {
             ImGui::TableSetupColumn(h, std::strcmp(h, "GPU") == 0 ? ImGuiTableColumnFlags_WidthStretch : 0);
         ImGui::TableHeadersRow();
         auto yesNo = [](bool v) {
-            ImGui::PushStyleColor(ImGuiCol_Text, v ? col::rgb(0x6ee7b7) : col::rgb(0xfca5a5));
+            ImGui::PushStyleColor(ImGuiCol_Text, v ? col::good : col::bad);
             ImGui::TextUnformatted(v ? "Yes" : "No");
             ImGui::PopStyleColor();
         };
@@ -1324,7 +1328,7 @@ void App::overlayPage() {
         }
     }
     if (!overlay_.hotkeyProblem().empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, col::rgb(0xfbbf24));
+        ImGui::PushStyleColor(ImGuiCol_Text, col::warnStrong);
         ImGui::TextWrapped("%s", ("The hotkey can't be used: " + overlay_.hotkeyProblem() + ".").c_str());
         ImGui::PopStyleColor();
     }
@@ -1545,6 +1549,67 @@ void App::overlayPage() {
     if (changed) edited();
 }
 
+void App::appearanceCard() {
+    const float s = scale();
+    beginCard("##appearance", "Appearance");
+    label("Theme", 130);
+    ImGui::SetNextItemWidth(220 * s);
+    const auto& themes = themeOptions();
+    const char* current = themes.front().label;
+    for (const auto& t : themes)
+        if (config_.theme == t.id) current = t.label;
+    if (ImGui::BeginCombo("##theme", current)) {
+        for (const auto& t : themes)
+            if (ImGui::Selectable(t.label, config_.theme == t.id)) {
+                config_.theme = t.id;
+                edited();
+            }
+        ImGui::EndCombo();
+    }
+    label("Accent colour", 130);
+    const float d = 22 * s;
+    for (const auto& a : accentOptions()) {
+        ImGui::PushID(a.id);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##swatch", ImVec2(d, d))) {
+            config_.accent = a.id;
+            edited();
+        }
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("%s", a.label);
+        }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 c(p.x + d * 0.5f, p.y + d * 0.5f);
+        const float r = d * 0.5f - 2 * s;
+        if (a.a) {
+            const int start = dl->VtxBuffer.Size;
+            dl->AddCircleFilled(c, r, IM_COL32_WHITE, 32);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, ImVec2(c.x - r, c.y - r),
+                                                          ImVec2(c.x + r, c.y + r), a.a, a.b);
+        } else {
+            dl->AddCircleFilled(c, r, col::input, 32);
+            dl->AddCircle(c, r * 0.55f, col::muted, 24, 1.5f * s);
+            dl->AddLine(ImVec2(c.x - r * 0.4f, c.y + r * 0.4f), ImVec2(c.x + r * 0.4f, c.y - r * 0.4f), col::muted, 1.5f * s);
+        }
+        dl->AddCircle(c, r, config_.accent == a.id ? col::text : (hovered ? col::control : col::border), 32,
+                      (config_.accent == a.id ? 2.0f : 1.0f) * s);
+        ImGui::PopID();
+        ImGui::SameLine(0, 8 * s);
+    }
+    ImGui::NewLine();
+    if (config_.theme == "system") {
+        hint("Follows your desktop's light or dark setting and its accent colour, and changes with them while "
+             "LiquidFrames is open. On KDE Plasma it uses your colour scheme.");
+        const std::string src = systemThemeSource();
+        if (!src.empty()) hint(("Now using: " + src + ".").c_str());
+    }
+    if (config_.accent == "auto")
+        hint(config_.theme == "system" ? "Accent: your desktop's accent colour." : "Accent: the theme's own colours.");
+    endCard();
+}
+
 void App::settingsPage() {
     heading("Settings");
     beginCard("##layerset", "Click to hook");
@@ -1620,6 +1685,8 @@ void App::settingsPage() {
         }
     }
     endCard();
+
+    appearanceCard();
 
     beginCard("##report", "Report a problem");
     hint("Makes a short text file for bug reports: versions, graphics cards and drivers, your LiquidFrames settings and "

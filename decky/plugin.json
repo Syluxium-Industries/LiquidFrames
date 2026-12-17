@@ -1,0 +1,11 @@
+{
+  "name": "LiquidFrames",
+  "author": "Syluxium Industries",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["frame generation", "performance"],
+    "description": "Frame generation for the running game: status, on/off and per-game settings.",
+    "image": ""
+  }
+}

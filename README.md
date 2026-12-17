@@ -49,6 +49,13 @@ is its own: nothing else to buy or install.
   Cyberpunk 2077 (1080p, XeSS Quality) the built-in benchmark averaged 118.4 fps with FSR 3.1 against
   112.7 fps with the game's XeSS. This changes files in the game's folder: games with anti-cheat may see
   that as cheating, so don't use it in online games with anti-cheat.
+- **Themes.** Settings > Appearance: the LiquidFrames colours, Light, Black, or Match system, plus eight
+  accent colours. Match system uses your KDE Plasma colour scheme, or on other desktops the light or dark
+  setting and accent colour the desktop reports, and follows changes while LiquidFrames is open.
+- **Decky plugin (experimental).** A LiquidFrames panel in Steam's Quick Access menu for Decky Loader: set
+  up, turn frame generation on or off for the running game and change its main settings. It brings its
+  own copy of the layer, so the desktop app is optional. Tested on a desktop PC in Steam's Big Picture
+  mode, not yet on a Steam Deck.
 - **Updates.** LiquidFrames checks once a day for a new version and shows what's new; new versions can be
   installed from the app, and only files signed by Syluxium Industries are accepted.
 - **Per-game profiles**, HDR and 10-bit output, Vulkan/DXVK/VKD3D-Proton games, Steam's container,
@@ -100,6 +107,17 @@ cmake --build build
 build/bin/liquidframes
 ```
 
+## Decky plugin
+
+The plugin lives in `decky/`. It needs Node.js and a LiquidFrames build:
+
+```sh
+decky/package.sh build/bin
+```
+
+This makes `decky/out/LiquidFrames-<version>.zip`. In Decky's settings, turn on Developer mode, then use
+Developer > Install Plugin from ZIP File.
+
 ## Release downloads
 
 `packaging/package-release.sh <build-dir>` makes, in `build/release/`:
@@ -123,6 +141,7 @@ build/bin/liquidframes
 | Vulkan layer: hooking, swapchains, pacing, upscaling, dual-GPU | `src/layer` |
 | LiquidFrames' side of frame generation (presenter, dual-GPU bridge); the engine is the separate Syluxium Motion project | `src/framegen` |
 | Config, layer install, hook IPC | `src/common` |
+| Decky Loader plugin | `decky` |
 
 ## Licence
 

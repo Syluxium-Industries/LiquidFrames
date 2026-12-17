@@ -129,39 +129,44 @@ Fonts setup(float s) {
     st.ScaleAllSizes(s);
     st.FontSizeBase = g_fonts.base;
 
-    ImVec4* c = st.Colors;
+    applyColors();
+    return g_fonts;
+}
+
+void applyColors() {
+    if (!ImGui::GetCurrentContext()) return;
+    ImVec4* c = ImGui::GetStyle().Colors;
     c[ImGuiCol_Text] = v4(col::text);
-    c[ImGuiCol_TextDisabled] = v4(col::rgb(0x5a6f94));
+    c[ImGuiCol_TextDisabled] = v4(col::textDim);
     c[ImGuiCol_WindowBg] = v4(col::bg);
     c[ImGuiCol_ChildBg] = v4(col::card);
-    c[ImGuiCol_PopupBg] = v4(col::rgb(0x13213d));
+    c[ImGuiCol_PopupBg] = v4(col::popup);
     c[ImGuiCol_Border] = v4(col::border);
     c[ImGuiCol_FrameBg] = v4(col::input);
-    c[ImGuiCol_FrameBgHovered] = v4(col::rgb(0x102040));
-    c[ImGuiCol_FrameBgActive] = v4(col::rgb(0x12264a));
-    c[ImGuiCol_Button] = v4(col::rgb(0x172742));
-    c[ImGuiCol_ButtonHovered] = v4(col::rgb(0x1d3156));
-    c[ImGuiCol_ButtonActive] = v4(col::rgb(0x24406e));
-    c[ImGuiCol_Header] = v4(col::rgb(0x22d3ee, 46));
-    c[ImGuiCol_HeaderHovered] = v4(col::rgb(0x22d3ee, 30));
-    c[ImGuiCol_HeaderActive] = v4(col::rgb(0x22d3ee, 64));
+    c[ImGuiCol_FrameBgHovered] = v4(col::frameHover);
+    c[ImGuiCol_FrameBgActive] = v4(col::frameActive);
+    c[ImGuiCol_Button] = v4(col::button);
+    c[ImGuiCol_ButtonHovered] = v4(col::buttonHover);
+    c[ImGuiCol_ButtonActive] = v4(col::buttonActive);
+    c[ImGuiCol_Header] = v4((col::accent & 0x00ffffffu) | (46u << 24));
+    c[ImGuiCol_HeaderHovered] = v4((col::accent & 0x00ffffffu) | (30u << 24));
+    c[ImGuiCol_HeaderActive] = v4((col::accent & 0x00ffffffu) | (64u << 24));
     c[ImGuiCol_CheckMark] = v4(col::onAccent);
-    c[ImGuiCol_SliderGrab] = v4(col::rgb(0xffffff));
-    c[ImGuiCol_SliderGrabActive] = v4(col::rgb(0xe6f0ff));
+    c[ImGuiCol_SliderGrab] = v4(col::knobHot);
+    c[ImGuiCol_SliderGrabActive] = v4(col::knob);
     c[ImGuiCol_ScrollbarBg] = v4(col::rgb(0, 0));
     c[ImGuiCol_ScrollbarGrab] = v4(col::inputBorder);
-    c[ImGuiCol_ScrollbarGrabHovered] = v4(col::rgb(0x2f4a7a));
-    c[ImGuiCol_ScrollbarGrabActive] = v4(col::rgb(0x3a5a90));
+    c[ImGuiCol_ScrollbarGrabHovered] = v4(col::control);
+    c[ImGuiCol_ScrollbarGrabActive] = v4(col::scrollActive);
     c[ImGuiCol_Separator] = v4(col::border);
-    c[ImGuiCol_TableHeaderBg] = v4(col::rgb(0x13213d));
+    c[ImGuiCol_TableHeaderBg] = v4(col::tableHeader);
     c[ImGuiCol_TableBorderLight] = v4(col::border);
     c[ImGuiCol_TableBorderStrong] = v4(col::border);
     c[ImGuiCol_TableRowBg] = v4(col::rgb(0, 0));
-    c[ImGuiCol_TableRowBgAlt] = v4(col::rgb(0xffffff, 6));
-    c[ImGuiCol_TextSelectedBg] = v4(col::rgb(0x0e7490, 200));
-    c[ImGuiCol_NavCursor] = v4(col::cyan);
-    c[ImGuiCol_ModalWindowDimBg] = v4(col::rgb(0x050a14, 170));
-    return g_fonts;
+    c[ImGuiCol_TableRowBgAlt] = v4(col::rowAlt);
+    c[ImGuiCol_TextSelectedBg] = v4(col::selection);
+    c[ImGuiCol_NavCursor] = v4(col::accent);
+    c[ImGuiCol_ModalWindowDimBg] = v4(col::modalDim);
 }
 
 void heading(const char* text) {
@@ -197,11 +202,11 @@ void logo(const char* text) {
     const ImVec2 sz = ImGui::CalcTextSize(text);
     const int start = dl->VtxBuffer.Size;
     ImGui::TextUnformatted(text);
-    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, p, ImVec2(p.x + sz.x, p.y), col::cyan,
-                                                  col::teal);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, p, ImVec2(p.x + sz.x, p.y), col::accent,
+                                                  col::accent2);
     ImGui::PopFont();
     ImGui::PushFont(g_fonts.regular, std::round(11.0f * g_scale));
-    dl->AddText(ImVec2(p.x + sz.x + 1.0f * g_scale, p.y + 1.0f * g_scale), col::teal, "\u2122");
+    dl->AddText(ImVec2(p.x + sz.x + 1.0f * g_scale, p.y + 1.0f * g_scale), col::accent2, "\u2122");
     ImGui::PopFont();
 }
 
@@ -237,9 +242,9 @@ bool pillTab(const char* label, bool selected) {
     const bool pressed = pill(label, a, b, hovered, held, true, 18, 7);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float r = (b.y - a.y) * 0.5f;
-    if (selected) gradientFill(dl, a, b, r, col::cyan, col::teal, a, ImVec2(b.x, a.y));
-    else if (hovered) dl->AddRectFilled(a, b, col::rgb(0xffffff, 13), r);
-    centeredText(label, a, b, selected ? col::onAccent : (hovered ? col::rgb(0xffffff) : col::rgb(0xa9bbdb)));
+    if (selected) gradientFill(dl, a, b, r, col::accent, col::accent2, a, ImVec2(b.x, a.y));
+    else if (hovered) dl->AddRectFilled(a, b, col::hoverWash, r);
+    centeredText(label, a, b, selected ? col::onAccent : (hovered ? col::text : col::tabText));
     ImGui::PopFont();
     return pressed;
 }
@@ -251,10 +256,10 @@ bool primaryButton(const char* label, bool enabled) {
     const bool pressed = pill(label, a, b, hovered, held, enabled, 18, 7);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float r = (b.y - a.y) * 0.5f;
-    if (!enabled) dl->AddRectFilled(a, b, col::rgb(0x1c2c4a), r);
-    else if (hovered) gradientFill(dl, a, b, r, col::rgb(0x67e8f9), col::rgb(0x6ee7b7), a, ImVec2(b.x, a.y));
-    else gradientFill(dl, a, b, r, col::cyan, col::teal, a, ImVec2(b.x, a.y));
-    centeredText(label, a, b, enabled ? col::onAccent : col::rgb(0x5f769e));
+    if (!enabled) dl->AddRectFilled(a, b, col::disabledFill, r);
+    else if (hovered) gradientFill(dl, a, b, r, col::accentHi, col::accent2Hi, a, ImVec2(b.x, a.y));
+    else gradientFill(dl, a, b, r, col::accent, col::accent2, a, ImVec2(b.x, a.y));
+    centeredText(label, a, b, enabled ? col::onAccent : col::faint);
     ImGui::PopFont();
     return pressed && enabled;
 }
@@ -265,10 +270,9 @@ bool button(const char* label, bool enabled) {
     const bool pressed = pill(label, a, b, hovered, held, enabled, 16, 7);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float r = (b.y - a.y) * 0.5f;
-    dl->AddRectFilled(a, b, !enabled ? col::rgb(0x121e36) : held ? col::rgb(0x24406e) : hovered ? col::rgb(0x1d3156)
-                                                                                                 : col::rgb(0x172742), r);
-    dl->AddRect(a, b, enabled && hovered ? col::rgb(0x2f4a7a) : col::rgb(0x263b63), r, 1.0f);
-    centeredText(label, a, b, enabled ? col::rgb(0xdbe8ff) : col::rgb(0x5a6f94));
+    dl->AddRectFilled(a, b, !enabled ? col::buttonOff : held ? col::buttonActive : hovered ? col::buttonHover : col::button, r);
+    dl->AddRect(a, b, enabled && hovered ? col::control : col::buttonBorder, r, 1.0f);
+    centeredText(label, a, b, enabled ? col::buttonText : col::textDim);
     return pressed && enabled;
 }
 
@@ -286,21 +290,21 @@ bool bigRoundButton(const char* label, float diameter, bool enabled) {
     const ImVec2 c(a.x + d * 0.5f, a.y + d * 0.5f);
     const float r = d * 0.5f;
     if (!enabled) {
-        dl->AddCircleFilled(c, r, col::rgb(0x1c2c4a), 96);
+        dl->AddCircleFilled(c, r, col::disabledFill, 96);
     } else {
-        for (int i = 4; i > 0; --i) dl->AddCircleFilled(c, r + float(i) * 3.0f * g_scale, col::rgb(0x22d3ee, unsigned(6 * (5 - i))), 96);
-        gradientCircle(dl, c, r, hovered ? col::rgb(0xa5f3fc) : col::rgb(0x67e8f9), hovered ? col::rgb(0x34d399) : col::rgb(0x10b981));
+        for (int i = 4; i > 0; --i) dl->AddCircleFilled(c, r + float(i) * 3.0f * g_scale, (col::accent & 0x00ffffffu) | (unsigned(6 * (5 - i)) << 24), 96);
+        gradientCircle(dl, c, r, hovered ? col::orbHi : col::accentHi, hovered ? col::accent2 : col::orbLo);
         dl->AddCircleFilled(ImVec2(c.x - r * 0.28f, c.y - r * 0.32f), r * 0.42f, col::rgb(0xffffff, hovered ? 40 : 28), 64);
     }
     ImGui::PushFont(g_fonts.bold, std::round(24.0f * g_scale));
-    centeredText(label, a, b, enabled ? col::onAccent : col::rgb(0x5f769e));
+    centeredText(label, a, b, enabled ? col::onAccent : col::faint);
     ImGui::PopFont();
     return pressed;
 }
 
 void badge(const char* text, Status s) {
-    static const ImU32 fill[] = {col::rgb(0x34d399, 38), col::rgb(0xfbbf24, 36), col::rgb(0xf87171, 38), col::rgb(0x22d3ee, 36)};
-    static const ImU32 ink[] = {col::rgb(0x6ee7b7), col::rgb(0xfcd34d), col::rgb(0xfca5a5), col::rgb(0x67e8f9)};
+    const ImU32 ink[] = {col::good, col::warn, col::bad, col::info};
+    const ImU32 fill[] = {col::goodFill, col::warnFill, col::badFill, col::infoFill};
     ImGui::PushFont(g_fonts.bold, 0.0f);
     const ImVec2 ts = ImGui::CalcTextSize(text);
     const ImVec2 a = ImGui::GetCursorScreenPos();
@@ -319,8 +323,8 @@ void engineTag(const char* text) {
     const ImVec2 b(a.x + ts.x + 22 * g_scale, a.y + ts.y + 8 * g_scale);
     ImGui::Dummy(ImVec2(b.x - a.x, b.y - a.y));
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, col::rgb(0x22d3ee, 26), 10 * g_scale);
-    dl->AddRect(a, b, col::rgb(0x22d3ee, 90), 10 * g_scale, 1.0f);
+    dl->AddRectFilled(a, b, (col::accent & 0x00ffffffu) | (26u << 24), 10 * g_scale);
+    dl->AddRect(a, b, (col::accent & 0x00ffffffu) | (90u << 24), 10 * g_scale, 1.0f);
     centeredText(text, a, b, col::cardTitle);
     ImGui::PopFont();
 }
@@ -330,7 +334,7 @@ void stepNumber(int n) {
     const ImVec2 a = ImGui::GetCursorScreenPos();
     ImGui::Dummy(ImVec2(d, d));
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    gradientCircle(dl, ImVec2(a.x + d * 0.5f, a.y + d * 0.5f), d * 0.5f, col::cyan, col::teal);
+    gradientCircle(dl, ImVec2(a.x + d * 0.5f, a.y + d * 0.5f), d * 0.5f, col::accent, col::accent2);
     char buf[8];
     std::snprintf(buf, sizeof buf, "%d", n);
     ImGui::PushFont(g_fonts.bold, 0.0f);
@@ -431,16 +435,17 @@ bool sliderInt(const char* id, int* v, int lo, int hi, const char* format, float
         const int start = dl->VtxBuffer.Size;
         dl->AddRectFilled(ImVec2(x0, cy - th), ImVec2(kx, cy + th), IM_COL32_WHITE, th);
         ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, ImVec2(x0, cy), ImVec2(x1, cy),
-                                                      fade(col::cyan), fade(col::teal));
+                                                      fade(col::accent), fade(col::accent2));
     }
-    dl->AddCircleFilled(ImVec2(kx, cy), knob, fade(held || hovered ? col::rgb(0xffffff) : col::rgb(0xe6f0ff)), 32);
+    dl->AddCircleFilled(ImVec2(kx, cy), knob, fade(held || hovered ? col::knobHot : col::knob), 32);
+    if (col::knobRing >> 24) dl->AddCircle(ImVec2(kx, cy), knob, fade(col::knobRing), 32, 1.0f * g_scale);
     char buf[64];
     std::snprintf(buf, sizeof buf, format, *v);
     const ImVec2 ts = ImGui::CalcTextSize(buf);
     if (!(!disabled && store->GetBool(vid, false)))
-        dl->AddText(ImVec2(b.x - ts.x, cy - ts.y * 0.5f), fade(valueHovered && !disabled ? col::cyan : col::text), buf);
+        dl->AddText(ImVec2(b.x - ts.x, cy - ts.y * 0.5f), fade(valueHovered && !disabled ? col::link : col::text), buf);
     if (valueHovered && !disabled)
-        dl->AddLine(ImVec2(b.x - ts.x, cy + ts.y * 0.5f), ImVec2(b.x, cy + ts.y * 0.5f), fade(col::cyan), 1.0f);
+        dl->AddLine(ImVec2(b.x - ts.x, cy + ts.y * 0.5f), ImVec2(b.x, cy + ts.y * 0.5f), fade(col::link), 1.0f);
     return changed;
 }
 
@@ -466,14 +471,14 @@ bool checkbox(const char* label, bool* v) {
     if (*v) {
         const int start = dl->VtxBuffer.Size;
         dl->AddRectFilled(ba, bb, IM_COL32_WHITE, r);
-        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, ba, bb, fade(col::cyan), fade(col::teal));
+        ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, ba, bb, fade(col::accent), fade(col::accent2));
         const float t = box;
         dl->AddPolyline(std::array<ImVec2, 3>{ImVec2(ba.x + t * 0.24f, ba.y + t * 0.52f), ImVec2(ba.x + t * 0.43f, ba.y + t * 0.70f),
                                               ImVec2(ba.x + t * 0.77f, ba.y + t * 0.32f)}.data(),
                         3, fade(col::onAccent), 2.2f * g_scale);
     } else {
         dl->AddRectFilled(ba, bb, fade(col::input), r);
-        dl->AddRect(ba, bb, fade(hovered ? col::cyan : col::rgb(0x2f4a7a)), r, 1.0f);
+        dl->AddRect(ba, bb, fade(hovered ? col::accent : col::control), r, 1.0f);
     }
     dl->AddText(ImVec2(bb.x + 10 * g_scale, a.y + (h - ts.y) * 0.5f), fade(col::text), label, ImGui::FindRenderedTextEnd(label));
     return pressed;
@@ -501,11 +506,11 @@ bool radio(const char* label, bool selected) {
         const int start = dl->VtxBuffer.Size;
         dl->AddCircleFilled(c, r, IM_COL32_WHITE, 32);
         ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, start, dl->VtxBuffer.Size, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r),
-                                                      fade(col::cyan), fade(col::teal));
+                                                      fade(col::accent), fade(col::accent2));
         dl->AddCircleFilled(c, r * 0.38f, fade(col::onAccent), 24);
     } else {
         dl->AddCircleFilled(c, r, fade(col::input), 32);
-        dl->AddCircle(c, r, fade(hovered ? col::cyan : col::rgb(0x2f4a7a)), 32, 1.0f);
+        dl->AddCircle(c, r, fade(hovered ? col::accent : col::control), 32, 1.0f);
     }
     dl->AddText(ImVec2(a.x + box + 10 * g_scale, a.y + (h - ts.y) * 0.5f), fade(col::text), label, ImGui::FindRenderedTextEnd(label));
     return pressed;
@@ -522,8 +527,8 @@ void beginHero(const char* id) {
     const ImVec2 b(a.x + ImGui::GetWindowWidth(), a.y + ImGui::GetWindowHeight());
     dl->ChannelsSplit(2);
     dl->ChannelsSetCurrent(0);
-    gradientFill(dl, a, b, 22 * g_scale, col::rgb(0x10294a), col::rgb(0x0b2a35), a, b);
-    dl->AddRect(a, b, col::rgb(0x1f3a5f), 22 * g_scale, 1.0f);
+    gradientFill(dl, a, b, 22 * g_scale, col::heroA, col::heroB, a, b);
+    dl->AddRect(a, b, col::heroBorder, 22 * g_scale, 1.0f);
     dl->ChannelsSetCurrent(1);
 }
 

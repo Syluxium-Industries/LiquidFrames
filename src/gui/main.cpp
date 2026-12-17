@@ -12,6 +12,7 @@
 #include "platform/window.hpp"
 #include "ui/app.hpp"
 #include "ui/style.hpp"
+#include "ui/theme.hpp"
 
 #include "imgui.h"
 
@@ -139,7 +140,11 @@ int main(int argc, char** argv) {
     try {
         if (const char* shots = std::getenv("LIQUIDFRAMES_SCREENSHOT"); shots && *shots) return screenshots(shots);
 
-        gui::Window window("LiquidFrames", 1180, 800);
+        {
+            const Config start = loadConfig(defaultConfigPath());
+            ui::updateTheme(start.theme, start.accent);
+        }
+        gui::Window window("LiquidFrames", 1180, 800, ui::backgroundPixel());
         ImGui::CreateContext();
         ui::setup(window.scale());
         ImGuiIO& io = ImGui::GetIO();

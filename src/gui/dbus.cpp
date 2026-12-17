@@ -68,6 +68,42 @@ struct Reader {
         pos += len + 1;
         return s;
     }
+    double f64() {
+        align(8);
+        if (pos + 8 > n) { ok = false; return 0; }
+        double v;
+        std::memcpy(&v, p + pos, 8);
+        pos += 8;
+        return v;
+    }
+    bool values(const std::string& t, size_t& i, std::vector<Value>& out, int depth = 0) {
+        if (i >= t.size() || depth > 8) return false;
+        const char c = t[i];
+        switch (c) {
+            case 's': case 'o': ++i; out.push_back({c, str(), 0, 0}); return ok;
+            case 'i': ++i; out.push_back(Value::i(int32_t(u32()))); return ok;
+            case 'u': ++i; out.push_back(Value::u(u32())); return ok;
+            case 'b': ++i; out.push_back(Value::b(u32() != 0)); return ok;
+            case 'd': ++i; out.push_back(Value::d(f64())); return ok;
+            case 'v': {
+                ++i;
+                const std::string inner = sig();
+                size_t j = 0;
+                while (ok && j < inner.size())
+                    if (!values(inner, j, out, depth + 1)) return false;
+                return ok;
+            }
+            case '(': {
+                ++i;
+                align(8);
+                while (ok && i < t.size() && t[i] != ')')
+                    if (!values(t, i, out, depth + 1)) return false;
+                ++i;
+                return ok;
+            }
+            default: return skip(t, i);
+        }
+    }
     std::string sig() {
         const uint8_t len = u8();
         if (!ok || pos + len + 1 > n) { ok = false; return {}; }
@@ -294,14 +330,8 @@ bool Connection::readMessage(Message& out, int timeoutMs) {
         }
     }
     Reader b{in_.data() + headerEnd, bodyLen};
-    for (size_t i = 0; i < m.signature.size() && b.ok;) {
-        const char t = m.signature[i];
-        if (t == 's' || t == 'o') { m.body.push_back({t, b.str(), 0}); ++i; }
-        else if (t == 'i') { m.body.push_back(Value::i(int32_t(b.u32()))); ++i; }
-        else if (t == 'u') { m.body.push_back(Value::u(b.u32())); ++i; }
-        else if (t == 'b') { m.body.push_back(Value::b(b.u32() != 0)); ++i; }
-        else break;
-    }
+    for (size_t i = 0; i < m.signature.size() && b.ok;)
+        if (!b.values(m.signature, i, m.body)) break;
     in_.erase(in_.begin(), in_.begin() + std::ptrdiff_t(total));
     out = std::move(m);
     return true;

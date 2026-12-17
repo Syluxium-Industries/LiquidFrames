@@ -95,7 +95,7 @@ uint32_t Window::atom(const char* name) {
     return a;
 }
 
-Window::Window(const char* title, int width, int height) : width_(width), height_(height) {
+Window::Window(const char* title, int width, int height, uint32_t background) : width_(width), height_(height) {
     int screenNum = 0;
     conn_ = xcb_connect(nullptr, &screenNum);
     if (!conn_ || xcb_connection_has_error(conn_)) throw std::runtime_error("can't open the display");
@@ -111,7 +111,7 @@ Window::Window(const char* title, int width, int height) : width_(width), height
 
     window_ = xcb_generate_id(conn_);
     const uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
-    const uint32_t values[] = {0x0a1222u,
+    const uint32_t values[] = {background,
                                XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_KEY_PRESS |
                                    XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE |
                                    XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_LEAVE_WINDOW |

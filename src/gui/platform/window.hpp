@@ -16,7 +16,7 @@ namespace liquidframes::gui {
 
 class Window {
 public:
-    Window(const char* title, int width, int height);
+    Window(const char* title, int width, int height, uint32_t background = 0x0a1222u);
     ~Window();
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;

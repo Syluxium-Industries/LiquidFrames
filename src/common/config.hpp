@@ -113,6 +113,8 @@ struct Config {
     int hookDelaySeconds = 10;
     bool updateCheck = true;
     bool updateAuto = false;
+    std::string theme = "liquidframes";
+    std::string accent = "auto";
     Profile defaults{.name = "Default"};
     std::vector<Profile> games;
     OverlayConfig overlay;

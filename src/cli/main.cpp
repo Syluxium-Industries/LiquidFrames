@@ -5,6 +5,7 @@
 #include "common/layer_install.hpp"
 #include "gpu/gpu.hpp"
 #include "gpu/report.hpp"
+#include "plugin_api.hpp"
 #include "common/hook_ipc.hpp"
 #include "desktop/active_window.hpp"
 
@@ -36,6 +37,10 @@ int usage() {
         "  liquidframes-cli hook on PID [PROFILE]    Turn frame generation on in a running program\n"
         "  liquidframes-cli hook off PID             Turn it off again\n"
         "  liquidframes-cli hook focused [SECONDS]   Wait, then hook the focused (X11/XWayland) window\n"
+        "  liquidframes-cli status --json            Layer install and hookable programs, as JSON\n"
+        "  liquidframes-cli game get PROCESS         A game's settings, as JSON\n"
+        "  liquidframes-cli game set PROCESS K=V...  Change a game's settings (makes its profile if needed)\n"
+        "  liquidframes-cli game reset PROCESS       Remove the game's own profile; it uses Default again\n"
         "  liquidframes-cli run [-p PROFILE] -- CMD  Run CMD with the layer enabled\n"
         "\n"
         "Steam launch options:  LIQUIDFRAMES=1 %command%   (or LIQUIDFRAMES=1 LIQUIDFRAMES_PROFILE=\"Name\" %command%)\n"
@@ -210,6 +215,8 @@ int main(int argc, char** argv) {
     }
     if (cmd == "profiles") return cmdProfiles();
     if (cmd == "hook") return cmdHook(argc - 2, argv + 2);
+    if (cmd == "status") return cli::cmdStatus(argc - 2, argv + 2);
+    if (cmd == "game") return cli::cmdGame(argc - 2, argv + 2);
     if (cmd == "layer") return cmdLayer(argc > 2 ? argv[2] : nullptr);
     if (cmd == "run") return cmdRun(argc - 2, argv + 2);
     return usage();

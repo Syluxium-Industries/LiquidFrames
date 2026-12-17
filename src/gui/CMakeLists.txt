@@ -20,6 +20,7 @@ add_executable(liquidframes
     platform/window.cpp
     platform/renderer.cpp
     ui/style.cpp
+    ui/theme.cpp
     ui/app.cpp
     update/update_check.cpp
     update/http.cpp

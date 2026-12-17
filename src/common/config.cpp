@@ -216,6 +216,13 @@ Config loadConfig(const std::filesystem::path& file, std::string* error) {
         cfg.hookDelaySeconds = std::clamp(toml::find_or<int>(root, "hook_delay", 10), 1, 60);
         cfg.updateCheck = toml::find_or<bool>(root, "update_check", true);
         cfg.updateAuto = toml::find_or<std::string>(root, "update_mode", "manual") == "auto";
+        {
+            const std::string t = toml::find_or<std::string>(root, "theme", cfg.theme);
+            if (t == "liquidframes" || t == "light" || t == "black" || t == "system") cfg.theme = t;
+            const std::string a = toml::find_or<std::string>(root, "accent", cfg.accent);
+            for (const char* ok : {"auto", "cyan", "blue", "green", "orange", "pink", "red", "grey"})
+                if (a == ok) cfg.accent = a;
+        }
         if (root.contains("overlay") && root.at("overlay").is_table()) {
             const auto& o = root.at("overlay");
             OverlayConfig& v = cfg.overlay;
@@ -280,6 +287,8 @@ bool saveConfig(const Config& cfg, const std::filesystem::path& file, std::strin
     root["hook_delay"] = cfg.hookDelaySeconds;
     root["update_check"] = cfg.updateCheck;
     root["update_mode"] = std::string(cfg.updateAuto ? "auto" : "manual");
+    root["theme"] = cfg.theme;
+    root["accent"] = cfg.accent;
     {
         toml::ordered_value o(toml::ordered_table{});
         const OverlayConfig& v = cfg.overlay;

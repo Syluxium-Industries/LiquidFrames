@@ -14,11 +14,13 @@ struct Value {
     char type = 's';
     std::string str;
     int64_t num = 0;
-    static Value s(std::string v) { return {'s', std::move(v), 0}; }
-    static Value o(std::string v) { return {'o', std::move(v), 0}; }
-    static Value i(int32_t v) { return {'i', {}, v}; }
-    static Value u(uint32_t v) { return {'u', {}, v}; }
-    static Value b(bool v) { return {'b', {}, v ? 1 : 0}; }
+    double dbl = 0;
+    static Value s(std::string v) { return {'s', std::move(v), 0, 0}; }
+    static Value o(std::string v) { return {'o', std::move(v), 0, 0}; }
+    static Value i(int32_t v) { return {'i', {}, v, 0}; }
+    static Value u(uint32_t v) { return {'u', {}, v, 0}; }
+    static Value b(bool v) { return {'b', {}, v ? 1 : 0, 0}; }
+    static Value d(double v) { return {'d', {}, 0, v}; }
 };
 
 struct Message {

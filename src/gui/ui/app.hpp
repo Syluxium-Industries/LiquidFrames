@@ -75,6 +75,7 @@ private:
     void gpusPage();
     void overlayPage();
     void settingsPage();
+    void appearanceCard();
     void updateNotice();
     void updateDialog();
     void autoUpdate();

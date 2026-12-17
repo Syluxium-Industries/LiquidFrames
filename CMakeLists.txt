@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(LiquidFrames
-    VERSION 0.2.0
+    VERSION 0.2.1
     DESCRIPTION "Frame generation and scaling for Linux, with multi-vendor and dual-GPU support"
     LANGUAGES CXX)
 

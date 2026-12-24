@@ -14,7 +14,7 @@
 
 namespace liquidframes::update {
 
-enum class InstallKind { Unknown, AppImage, Run, UserInstall, SystemInstall, Folder };
+enum class InstallKind { Unknown, AppImage, Run, UserInstall, SystemInstall, Folder, SystemPackage };
 
 struct Installation {
     InstallKind kind = InstallKind::Unknown;

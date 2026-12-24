@@ -199,8 +199,9 @@ App::App(gui::Window* window) : window_(window) {
 #else
     constexpr bool arm = false;
 #endif
-    updates_ = std::make_unique<update::Checker>(LIQUIDFRAMES_VERSION, LIQUIDFRAMES_REV, arm);
     installer_ = std::make_unique<update::Installer>();
+    if (update::detectInstallation().kind == update::InstallKind::SystemPackage) return;
+    updates_ = std::make_unique<update::Checker>(LIQUIDFRAMES_VERSION, LIQUIDFRAMES_REV, arm);
     if (config_.updateCheck) updates_->start(false);
 }
 
@@ -1654,34 +1655,38 @@ void App::settingsPage() {
     endCard();
 
     beginCard("##updates", "Updates");
-    hint("Once a day LiquidFrames asks liquidframes.syluxium.com for a small file that lists the newest version and "
-         "its changes. The request sends nothing about you or your computer. Updates are only installed when they "
-         "carry Syluxium Industries' signature, and your settings are kept.");
-    if (checkbox("Check for updates", &config_.updateCheck)) {
-        edited();
-        if (config_.updateCheck && updates_) updates_->start(false);
-    }
-    ImGui::BeginDisabled(!config_.updateCheck);
-    if (radio("Ask me first: show a notice, I click Install", !config_.updateAuto)) { config_.updateAuto = false; edited(); }
-    if (radio("Install updates automatically, then offer a restart", config_.updateAuto)) { config_.updateAuto = true; edited(); }
-    ImGui::EndDisabled();
-    {
-        const auto in = update::detectInstallation();
-        hint(in.selfUpdatable() ? ("This copy: " + std::string(in.describe()) + " (" + in.target.string() + ").").c_str()
-                                : ("This copy (" + std::string(in.describe()) + ") cannot update itself; new versions come from the download page.").c_str());
-    }
-    ImGui::SameLine();
-    const bool checking = updates_ && updates_->state() == update::State::Checking;
-    if (button(checking ? "Checking..." : "Check now", updates_ && !checking)) {
-        updateHidden_ = false;
-        updates_->start(true);
-    }
-    if (updates_) {
-        switch (updates_->state()) {
-            case update::State::UpToDate: hint("You have the newest version."); break;
-            case update::State::Available: hint(("LiquidFrames " + updates_->latest().version + " is available; see Home.").c_str()); break;
-            case update::State::Failed: hint(("Could not check: " + updates_->error() + ".").c_str()); break;
-            default: break;
+    if (!updates_) {
+        hint("This copy was installed by a package and is updated through your system's software updates.");
+    } else {
+        hint("Once a day LiquidFrames asks liquidframes.syluxium.com for a small file that lists the newest version and "
+             "its changes. The request sends nothing about you or your computer. Updates are only installed when they "
+             "carry Syluxium Industries' signature, and your settings are kept.");
+        if (checkbox("Check for updates", &config_.updateCheck)) {
+            edited();
+            if (config_.updateCheck && updates_) updates_->start(false);
+        }
+        ImGui::BeginDisabled(!config_.updateCheck);
+        if (radio("Ask me first: show a notice, I click Install", !config_.updateAuto)) { config_.updateAuto = false; edited(); }
+        if (radio("Install updates automatically, then offer a restart", config_.updateAuto)) { config_.updateAuto = true; edited(); }
+        ImGui::EndDisabled();
+        {
+            const auto in = update::detectInstallation();
+            hint(in.selfUpdatable() ? ("This copy: " + std::string(in.describe()) + " (" + in.target.string() + ").").c_str()
+                                    : ("This copy (" + std::string(in.describe()) + ") cannot update itself; new versions come from the download page.").c_str());
+        }
+        ImGui::SameLine();
+        const bool checking = updates_ && updates_->state() == update::State::Checking;
+        if (button(checking ? "Checking..." : "Check now", updates_ && !checking)) {
+            updateHidden_ = false;
+            updates_->start(true);
+        }
+        if (updates_) {
+            switch (updates_->state()) {
+                case update::State::UpToDate: hint("You have the newest version."); break;
+                case update::State::Available: hint(("LiquidFrames " + updates_->latest().version + " is available; see Home.").c_str()); break;
+                case update::State::Failed: hint(("Could not check: " + updates_->error() + ".").c_str()); break;
+                default: break;
+            }
         }
     }
     endCard();

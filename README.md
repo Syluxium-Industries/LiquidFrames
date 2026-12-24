@@ -16,10 +16,10 @@ is its own: nothing else to buy or install.
   no launch options. Steam launch options (`LIQUIDFRAMES=1 %command%`) work too.
 - **Syluxium Motion.** Coarse-to-fine motion estimation on the GPU (two-channel matching,
   propagation, overlay detection) and motion-compensated interpolation at any point in time. HUDs and
-  menus stay in place during fast motion. About 1.75 ms per real frame at 720p, 2.3 ms at 1080p and
-  3.2 ms at 1440p on an RX 7700 XT; each extra generated frame adds about 0.15 ms at 1080p.
-  Performance mode: about 1.65 ms at 1080p. Optional per game: **Best quality**, a small trained model
-  that refines every generated frame (about 9% less error on recorded test clips, for about 1.5 to 2 ms
+  menus stay in place during fast motion. About 1.1 ms per real frame at 720p, 1.8 ms at 1080p and
+  2.8 ms at 1440p on an RX 7700 XT; each extra generated frame adds about 0.2 ms at 1080p.
+  Performance mode: about 1.2 ms at 1080p. Optional per game: **Best quality**, a small trained model
+  that refines every generated frame (about 9% less error on recorded test clips, for about 1.1 to 1.3 ms
   more GPU time per frame at 1080p on an RX 7700 XT; non-HDR pictures).
 - **Adaptive mode.** Instead of a fixed 2×/3×, it fills the display's refresh rate at any fraction
   (2.5×, 3.2×…) and times each frame to when it's shown, using the display's real timing
@@ -130,6 +130,10 @@ Developer > Install Plugin from ZIP File.
 - `LiquidFrames-<version>-x86_64.AppImage` (`packaging/package-appimage.sh <build-dir>`): the usual
   single-file AppImage, mounted with FUSE (`APPIMAGE_EXTRACT_AND_RUN=1` without it); `cli ...` runs the
   command-line tool. Needs the AppImage type 2 runtime in build/tools/runtime-x86_64.
+- `liquidframes_<version>_amd64.deb` (`packaging/package-deb.sh <unpacked-tar.gz-folder> <out-dir>`, run
+  on Debian 12 or newer): installs to `/opt/liquidframes` with the layer registered system-wide; it is
+  updated through the system's software updates. Also in Syluxium Industries' apt repository:
+  https://os.syluxium.com/apt/
 
 ## Layout
 

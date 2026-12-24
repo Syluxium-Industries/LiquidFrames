@@ -133,6 +133,7 @@ const char* Installation::describe() const {
         case InstallKind::UserInstall: return "installed for this user";
         case InstallKind::SystemInstall: return "installed for everyone";
         case InstallKind::Folder: return "unpacked folder";
+        case InstallKind::SystemPackage: return "system package";
         default: return "development build";
     }
 }
@@ -157,7 +158,10 @@ Installation detectInstallation() {
     std::error_code ec;
     const fs::path root = fs::weakly_canonical(executableDir() / "..", ec);
     if (ec) return i;
-    if (root == fs::weakly_canonical(dataDir() / "app", ec)) {
+    if (fs::exists(root / "system-package", ec)) {
+        i.kind = InstallKind::SystemPackage;
+        i.target = root;
+    } else if (root == fs::weakly_canonical(dataDir() / "app", ec)) {
         i.kind = InstallKind::UserInstall;
         i.target = root;
     } else if (root == "/opt/liquidframes") {
